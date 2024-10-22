@@ -15,6 +15,7 @@ import numpy as np
 import json
 import os
 import time
+import random
 from tqdm import tqdm
 import torch.nn.functional as F
 import math
@@ -28,7 +29,7 @@ from ..loss import Loss
 from ..loss.loss_depth_normal_consistency import LossDepthNormalConsistency
 from ..misc.benchmarker import Benchmarker
 from ..misc.image_io import prep_image, save_image, save_video
-from ..misc.LocalLogger import LOG_PATH, LocalLogger
+from ..misc.LocalLogger import LocalLogger
 from ..misc.step_tracker import StepTracker
 from ..visualization.annotation import add_label
 from ..visualization.camera_trajectory.interpolation import (
@@ -156,9 +157,12 @@ class ModelWrapper(LightningModule):
         batch: BatchedExample = self.data_shim(batch)
         _, _, _, h, w = batch["target"]["image"].shape
 
+        num_gaussians_level = random.randint(0, self.encoder.num_gaussian_levels - 1)
+
         # Run the model.
         gaussians = self.encoder(
-            batch["context"], self.global_step, False, scene_names=batch["scene"]
+            batch["context"], self.global_step, False, scene_names=batch["scene"],
+            num_gaussians_level=num_gaussians_level
         )
 
         if isinstance(gaussians, dict):
@@ -261,6 +265,7 @@ class ModelWrapper(LightningModule):
             rearrange(output.color, "b v c h w -> (b v) c h w"),
         )
         self.log("train/psnr", psnr_probabilistic.mean())
+        self.log("train/num_gaussians_level", num_gaussians_level)
 
         # Compute and log loss.
         total_loss = 0
@@ -276,7 +281,7 @@ class ModelWrapper(LightningModule):
                     self.global_step,
                     l1_loss=self.train_cfg.l1_loss,
                     clamp_large_error=self.train_cfg.train_ignore_large_loss,
-                    valid_depth_mask=valid_depth_mask,
+                    valid_depth_mask=valid_depth_mask
                 )
             else:
                 loss = loss_fn.forward(
@@ -285,6 +290,7 @@ class ModelWrapper(LightningModule):
                     gaussians,
                     self.global_step,
                     valid_depth_mask=valid_depth_mask,
+                    num_gaussians_level=num_gaussians_level,
                 )
             self.log(f"loss/{loss_fn.name}", loss)
             total_loss = total_loss + loss
@@ -1141,7 +1147,7 @@ class ModelWrapper(LightningModule):
             for key, value in visualizations.items():
                 tensor = value._prepare_video(value.data)
                 clip = mpy.ImageSequenceClip(list(tensor), fps=value._fps)
-                dir = LOG_PATH / key
+                dir = self.logger.save_dir / key
                 dir.mkdir(exist_ok=True, parents=True)
                 clip.write_videofile(
                     str(dir / f"{self.global_step:0>6}.mp4"), logger=None

@@ -73,7 +73,7 @@ def evaluate_alpha(
                 view, 
                 gaussians, 
                 background, 
-                scale_invariant=False,
+                scale_invariant=True,
                 use_sh=True,
                 subpixel_offset=None,
                 kernel_size=kernel_size

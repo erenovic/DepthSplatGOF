@@ -48,9 +48,9 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-MODEL_DIR=outputs/2024-10-21/22-07-07
+MODEL_DIR=outputs/2024-10-22/19-07-00
 OUTPUT_DIR=$MODEL_DIR/viewer
-ITERATION=40000
+ITERATION=5000
 
 # evaluate on re10k
 python -m src.viewer +experiment=re10k \

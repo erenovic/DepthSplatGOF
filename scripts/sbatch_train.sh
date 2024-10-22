@@ -5,11 +5,11 @@
 #SBATCH --job-name=trainjob_scratch
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 ########SBATCH --ntasks=2              # total number of tasks (CPU cores)
-#SBATCH --ntasks-per-node=2
+#SBATCH --ntasks-per-node=4
 ##SBATCH --gpus-per-node=2
-#SBATCH --gpus=rtx_4090:2
+#SBATCH --gpus=rtx_4090:4
 ########SBATCH --cpus-per-task=3
-#SBATCH --ntasks=2
+#SBATCH --ntasks=4
 #SBATCH --cpus-per-task=5
 #SBATCH --mem-per-cpu=10g
 #SBATCH --gres=gpumem:24g        # gpu per node
@@ -59,7 +59,7 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-srun --gpus=2 --gres=gpumem:24g --cpus-per-task=5 --mem-per-cpu=10g --ntasks=2 \
+srun --gpus=4 --gres=gpumem:24g --cpus-per-task=5 --mem-per-cpu=10g --ntasks=4 \
     python -m src.main +experiment=re10k \
         data_loader.train.batch_size=3 \
         dataset.test_chunk_interval=10 \
@@ -71,7 +71,8 @@ srun --gpus=2 --gres=gpumem:24g --cpus-per-task=5 --mem-per-cpu=10g --ntasks=2 \
         model.encoder.feature_upsampler_channels=64 \
         model.encoder.return_depth=true \
         checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
-        wandb.project=depthsplat
+        wandb.project=depthsplat \
+        wandb.name=softmask_re10k
         # checkpointing.pretrained_monodepth=pretrained/depth_anything_v2_vits.pth \
         # checkpointing.pretrained_mvdepth=pretrained/gmflow-scale1-things-e9887eda.pth \
         

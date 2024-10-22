@@ -49,7 +49,7 @@ checkpointing:
   pretrained_monodepth: null
   pretrained_mvdepth: null
   pretrained_depth: null
-  no_strict_load: false
+  no_strict_load: true
   resume: false
 
 train:

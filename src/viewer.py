@@ -50,7 +50,8 @@ def get_gaussians(encoder: EncoderDepthSplat, cameras: list[Camera], step: int =
     }
 
     gaussians = encoder.forward(
-        context_dict, step, deterministic=False, scene_names=scene_names
+        context_dict, step, deterministic=False, scene_names=scene_names,
+        num_gaussians_level=1
     )
     return gaussians
 
@@ -159,7 +160,7 @@ def view_scene(cfg_dict: DictConfig):
             nears, fars,
             (h, w)
         )
-        
+
     
 if __name__ == "__main__":
     warnings.filterwarnings("ignore")

@@ -6,18 +6,26 @@ from PIL import Image
 from pytorch_lightning.loggers.logger import Logger
 from pytorch_lightning.utilities import rank_zero_only
 
-LOG_PATH = Path("outputs/local")
+# LOG_PATH = Path("outputs/local")
 
 
 class LocalLogger(Logger):
-    def __init__(self) -> None:
+    def __init__(self, save_dir: Path, name: str) -> None:
         super().__init__()
         self.experiment = None
-        os.system(f"rm -r {LOG_PATH}")
+        # os.system(f"rm -r {LOG_PATH}")
+
+        # This attribute is consistent with WandbLogger.
+        self._save_dir: Path = save_dir / name
+        os.makedirs(self.save_dir, exist_ok=True)
 
     @property
     def name(self):
         return "LocalLogger"
+
+    @property
+    def save_dir(self):
+        return self._save_dir
 
     @property
     def version(self):
@@ -43,6 +51,6 @@ class LocalLogger(Logger):
         # actually required.
         assert step is not None
         for index, image in enumerate(images):
-            path = LOG_PATH / f"{key}/{index:0>2}_{step:0>6}.png"
+            path = self.save_dir / f"{key}/{index:0>2}_{step:0>6}.png"
             path.parent.mkdir(exist_ok=True, parents=True)
             Image.fromarray(image).save(path)

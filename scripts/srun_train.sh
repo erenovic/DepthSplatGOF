@@ -75,7 +75,8 @@ python -m src.main +experiment=re10k \
     model.encoder.feature_upsampler_channels=64 \
     model.encoder.return_depth=true \
     checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
-    wandb.project=depthsplat
+    wandb.project=depthsplat \
+    wandb.mode=disabled
     # checkpointing.pretrained_monodepth=pretrained/depth_anything_v2_vits.pth \
     # checkpointing.pretrained_mvdepth=pretrained/gmflow-scale1-things-e9887eda.pth \
     

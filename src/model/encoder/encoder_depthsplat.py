@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Literal, Optional, List
 
 import torch
-from einops import rearrange
+from einops import rearrange, repeat
 from jaxtyping import Float
 from torch import Tensor, nn
 
@@ -79,6 +79,8 @@ class EncoderDepthSplatCfg:
     # multi-view matching
     costvolume_nearest_n_views: Optional[int] = None
     multiview_trans_nearest_n_views: Optional[int] = None
+
+    num_gaussian_levels: Optional[int] = 1
 
 
 class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
@@ -157,6 +159,18 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         # concat(img, features, unet_out, match_prob)
         in_channels = 3 + feature_upsampler_channels + channels + 1
 
+        num_gaussian_embed_dim = 16
+        self.num_gaussian_levels = cfg.num_gaussian_levels
+        self.num_gaussian_level_embed = nn.Parameter(
+            torch.zeros(cfg.num_gaussian_levels, num_gaussian_embed_dim)
+        )
+        self.level_adapter = nn.Sequential(
+            nn.Conv2d(in_channels + num_gaussian_embed_dim, in_channels, 3, 1, 1, padding_mode='replicate'),
+            nn.GELU(),
+            nn.Conv2d(in_channels, in_channels, 3, 1, 1, padding_mode='replicate'),
+            nn.GELU(),
+        )
+
         if self.cfg.feature_upsampler_channels != 128:
             self.gaussian_head = nn.Sequential(
                 nn.Conv2d(in_channels, num_gaussian_parameters,
@@ -190,6 +204,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         deterministic: bool = False,
         visualization_dump: Optional[dict] = None,
         scene_names: Optional[list] = None,
+        num_gaussians_level: Optional[int] = 0
     ):
         device = context["image"].device
         b, v, _, h, w = context["image"].shape
@@ -292,7 +307,20 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         out = torch.cat(concat, dim=1)
 
-        gaussians = self.gaussian_head(out)  # [BV, C, H, W]
+        out_b, _, out_h, out_w = out.shape
+        conditioned_out = torch.cat(
+            (
+                out, 
+                repeat(
+                    self.num_gaussian_level_embed[num_gaussians_level], 
+                    "d -> b d h w", b=out_b, h=out_h, w=out_w
+                )
+            ),
+            dim=1
+        )
+        conditioned_out = self.level_adapter(conditioned_out)
+
+        gaussians = self.gaussian_head(conditioned_out)  # [BV, C, H, W]
 
         gaussians = rearrange(gaussians, "(b v) c h w -> b v c h w", b=b, v=v)
 

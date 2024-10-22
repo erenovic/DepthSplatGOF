@@ -116,6 +116,8 @@ class ViewerRenderer:
         """
         Render the scene. Background tensor (bg_color) must be on GPU!
         """
+        raise NotImplementedError("This method is not fully implemented yet. NEED TO ADD SCALE_INVARIANT!")
+
         # Set up rasterization configuration
         tanfovx = math.tan(viewpoint_camera.fov_x * 0.5)
         tanfovy = math.tan(viewpoint_camera.fov_y * 0.5)

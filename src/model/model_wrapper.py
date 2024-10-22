@@ -696,7 +696,7 @@ class ModelWrapper(LightningModule):
 
             self.logger.log_image(
                 "depth",
-                [concat],
+                [concat.permute(1, 2, 0).numpy().astype(np.uint8)],
                 step=self.global_step,
                 caption=batch["scene"],
             )
@@ -765,7 +765,7 @@ class ModelWrapper(LightningModule):
                 rearrange(batch['target']['intrinsics'], "b v i j -> (b v) i j"),
                 rearrange(batch['target']['near'], "b v -> (b v)"),
                 rearrange(batch['target']['far'], "b v -> (b v)"),
-                scale_invariant=False
+                scale_invariant=True
             )
             depth_normal = (depth_normal + 1.) / 2.
 

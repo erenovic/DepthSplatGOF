@@ -5,16 +5,14 @@
 #SBATCH --job-name=trainjob_scratch
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 ########SBATCH --ntasks=2              # total number of tasks (CPU cores)
-#SBATCH --ntasks-per-node=4
-##SBATCH --gpus-per-node=2
-#SBATCH --gpus=rtx_4090:4
-########SBATCH --cpus-per-task=3
-#SBATCH --ntasks=4
+#SBATCH --ntasks-per-node=2
+#SBATCH --gpus=rtx_4090:2
+#SBATCH --ntasks=2
 #SBATCH --cpus-per-task=5
 #SBATCH --mem-per-cpu=10g
 #SBATCH --gres=gpumem:24g        # gpu per node
 ##SBATCH --constraint=rtx_4090
-#SBATCH --time=96:00:00
+#SBATCH --time=48:00:00
 
 #SBATCH --output=./slurm_files/%x-%j.out
 #SBATCH --error=./slurm_files/%x-%j.err
@@ -59,7 +57,7 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-srun --gpus=4 --gres=gpumem:24g --cpus-per-task=5 --mem-per-cpu=10g --ntasks=4 \
+srun --gpus=2 --gres=gpumem:24g --cpus-per-task=5 --mem-per-cpu=10g --ntasks=2 \
     python -m src.main +experiment=re10k \
         data_loader.train.batch_size=3 \
         dataset.test_chunk_interval=10 \

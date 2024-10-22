@@ -79,7 +79,7 @@ def render_depth_and_normal(decoder: DecoderSplattingCUDA, gaussians: Gaussians,
         intrinsics=intrinsics,
         near=nears, far=fars,
         image_shape=(h, w),
-        scale_invariant=False
+        scale_invariant=True
     )
     return decoder_output
 

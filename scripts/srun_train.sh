@@ -65,7 +65,7 @@ nvcc --version
 #     trainer.num_nodes=1
 
 python -m src.main +experiment=re10k \
-    data_loader.train.batch_size=1 \
+    data_loader.train.batch_size=3 \
     dataset.test_chunk_interval=10 \
     trainer.max_steps=150000 \
     train.no_log_projections=true \

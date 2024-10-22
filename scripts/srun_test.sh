@@ -48,6 +48,10 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
+MODEL_DIR=outputs/2024-10-22/19-07-00
+OUTPUT_DIR=$MODEL_DIR/viewer
+ITERATION=0
+
 # evaluate on re10k
 CUDA_VISIBLE_DEVICES=0 python -m src.main +experiment=re10k \
     wandb.mode=disabled \
@@ -64,6 +68,6 @@ CUDA_VISIBLE_DEVICES=0 python -m src.main +experiment=re10k \
     wandb.mode=disabled \
     test.save_image=true \
     test.save_gt_image=false \
-    output_dir=output/gof_depthsplat
+    output_dir=output/reproduce
     # train.viewer=true
     # checkpointing.resume=true \

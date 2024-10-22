@@ -62,5 +62,3 @@ gaussian_regressor_channels: 64
 
 # only depth
 train_depth_only: false
-
-num_gaussian_levels: 4

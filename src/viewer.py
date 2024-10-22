@@ -50,29 +50,9 @@ def get_gaussians(encoder: EncoderDepthSplat, cameras: list[Camera], step: int =
     }
 
     gaussians = encoder.forward(
-        context_dict, step, deterministic=False, scene_names=scene_names,
-        num_gaussians_level=1
+        context_dict, step, deterministic=False, scene_names=scene_names
     )
     return gaussians
-
-
-def render_depth_and_normal(decoder: DecoderSplattingCUDA, gaussians: Gaussians, cameras: list[Camera]) -> DecoderOutput:
-    extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)
-    intrinsics = torch.stack([camera.intrinsics for camera in cameras]).unsqueeze(0)
-    nears = torch.stack([camera.znear for camera in cameras]).transpose(0, 1)
-    fars = torch.stack([camera.zfar for camera in cameras]).transpose(0, 1)
-
-    h, w = cameras[0].image_height, cameras[0].image_width
-
-    decoder_output = decoder.forward(
-        gaussians=gaussians,
-        extrinsics=extrinsics,
-        intrinsics=intrinsics,
-        near=nears, far=fars,
-        image_shape=(h, w),
-        scale_invariant=False
-    )
-    return decoder_output
 
 
 @torch.no_grad()

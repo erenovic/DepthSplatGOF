@@ -7,7 +7,7 @@ from torch import Tensor, nn
 
 from ....geometry.projection import get_world_rays
 from ....misc.sh_rotation import rotate_sh
-from .gaussians import build_covariance
+from .gaussians import build_covariance, quaternion_to_matrix, matrix_to_quaternion
 
 
 @dataclass
@@ -77,10 +77,24 @@ class GaussianAdapter(nn.Module):
             # init sh with input images
             sh[..., 0] = sh[..., 0] + RGB2SH(imgs)
 
-        # Create world-space covariance matrices.
-        covariances = build_covariance(scales, rotations)
         c2w_rotations = extrinsics[..., :3, :3]
-        covariances = c2w_rotations @ covariances @ c2w_rotations.transpose(-1, -2)
+
+        # NOTE: This was the previous method. It gives the same result as the new method.
+        # The new one allows us to rotate the rotations into world coordinates 
+        # in contrary to the previous one.
+
+        # # Create world-space covariance matrices.
+        # covariances = build_covariance(scales, rotations)
+        # covariances = c2w_rotations @ covariances @ c2w_rotations.transpose(-1, -2)
+
+        # Convert camera space rotations to world space rotations
+        c_rotation_matrices = quaternion_to_matrix(rotations)
+
+        w_rotation_matrices = c2w_rotations @ c_rotation_matrices
+        w_rotations = matrix_to_quaternion(w_rotation_matrices)
+
+        # Create world-space covariance matrices.
+        w_covariances = build_covariance(scales, w_rotations)
 
         # Compute Gaussian means.
         origins, directions = get_world_rays(coordinates, extrinsics, intrinsics)
@@ -88,13 +102,11 @@ class GaussianAdapter(nn.Module):
 
         return Gaussians(
             means=means,
-            covariances=covariances,
+            covariances=w_covariances,
             harmonics=rotate_sh(sh, c2w_rotations[..., None, :, :]),
             opacities=opacities,
-            # NOTE: These aren't yet rotated into world space, but they're only used for
-            # exporting Gaussians to ply files. This needs to be fixed...
             scales=scales,
-            rotations=rotations.broadcast_to((*scales.shape[:-1], 4)),
+            rotations=w_rotations.broadcast_to((*scales.shape[:-1], 4)),
         )
 
     def get_scale_multiplier(

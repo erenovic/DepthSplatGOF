@@ -6,6 +6,8 @@ opacity_mapping:
   warm_up: 1
   no_mapping: false
 
+min_opacity_for_pruning: 0.001
+
 num_depth_candidates: 128
 num_surfaces: 1
 

@@ -195,8 +195,9 @@ class DatasetRE10k(IterableDataset):
                     example = apply_augmentation_shim(example)
                 yield apply_crop_shim(example, tuple(self.cfg.image_shape))
 
+    @classmethod
     def convert_poses(
-        self,
+        cls,
         poses: Float[Tensor, "batch 18"],
     ) -> tuple[
         Float[Tensor, "batch 4 4"],  # extrinsics

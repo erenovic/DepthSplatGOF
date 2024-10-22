@@ -25,6 +25,7 @@ from ..dataset import DatasetCfg
 from ..evaluation.metrics import compute_lpips, compute_psnr, compute_ssim
 from ..global_cfg import get_cfg
 from ..loss import Loss
+from ..loss.loss_depth_normal_consistency import LossDepthNormalConsistency
 from ..misc.benchmarker import Benchmarker
 from ..misc.image_io import prep_image, save_image, save_video
 from ..misc.LocalLogger import LOG_PATH, LocalLogger
@@ -201,6 +202,21 @@ class ModelWrapper(LightningModule):
                     if output_all.depth is not None
                     else None
                 ),
+                normal=(
+                    output_all.normal[:-batch_size]
+                    if output_all.normal is not None
+                    else None
+                ),
+                distortion_map=(
+                    output_all.distortion_map[:-batch_size]
+                    if output_all.distortion_map is not None
+                    else None
+                ),
+                accumulated_alpha=(
+                    output_all.accumulated_alpha[:-batch_size]
+                    if output_all.accumulated_alpha is not None
+                    else None
+                ),
             )
             output = DecoderOutput(
                 color=output_all.color[-batch_size:],
@@ -209,6 +225,21 @@ class ModelWrapper(LightningModule):
                     if output_all.depth is not None
                     else None
                 ),
+                normal=(
+                    output_all.normal[-batch_size:]
+                    if output_all.normal is not None
+                    else None
+                ),
+                distortion_map=(
+                    output_all.distortion_map[-batch_size:]
+                    if output_all.distortion_map is not None
+                    else None
+                ),
+                accumulated_alpha=(
+                    output_all.accumulated_alpha[-batch_size:]
+                    if output_all.accumulated_alpha is not None
+                    else None
+                )
             )
 
         else:
@@ -624,27 +655,6 @@ class ModelWrapper(LightningModule):
                 depth_gt = batch["context"]["depth"]  # [B, V, H, W]
             gaussians_softmax = gaussians_softmax["gaussians"]
 
-        if not self.train_cfg.forward_depth_only:
-            output_softmax = self.decoder.forward(
-                gaussians_softmax,
-                batch["target"]["extrinsics"],
-                batch["target"]["intrinsics"],
-                batch["target"]["near"],
-                batch["target"]["far"],
-                (h, w),
-            )
-            rgb_softmax = output_softmax.color[0]
-
-            # Compute validation metrics.
-            rgb_gt = batch["target"]["image"][0]
-            for tag, rgb in zip(("val",), (rgb_softmax,)):
-                psnr = compute_psnr(rgb_gt, rgb).mean()
-                self.log(f"val/psnr_{tag}", psnr)
-                lpips = compute_lpips(rgb_gt, rgb).mean()
-                self.log(f"val/lpips_{tag}", lpips)
-                ssim = compute_ssim(rgb_gt, rgb).mean()
-                self.log(f"val/ssim_{tag}", ssim)
-
         # viz depth
         if pred_depths is not None:
             # only visualize predicted depth
@@ -686,7 +696,29 @@ class ModelWrapper(LightningModule):
             )
 
         if not self.train_cfg.forward_depth_only:
-            # Construct comparison image.
+            output_softmax = self.decoder.forward(
+                gaussians_softmax,
+                batch["target"]["extrinsics"],
+                batch["target"]["intrinsics"],
+                batch["target"]["near"],
+                batch["target"]["far"],
+                (h, w),
+            )
+            rgb_softmax = output_softmax.color[0]
+
+            # Compute validation metrics.
+            rgb_gt = batch["target"]["image"][0]
+            for tag, rgb in zip(("val",), (rgb_softmax,)):
+                psnr = compute_psnr(rgb_gt, rgb).mean()
+                self.log(f"val/psnr_{tag}", psnr)
+                lpips = compute_lpips(rgb_gt, rgb).mean()
+                self.log(f"val/lpips_{tag}", lpips)
+                ssim = compute_ssim(rgb_gt, rgb).mean()
+                self.log(f"val/ssim_{tag}", ssim)
+
+            self.log(f"val/num_gaussians_{tag}", gaussians_softmax.mask[0].sum().item())
+
+            ########################### Construct comparison image. ###########################
             comparison = hcat(
                 add_label(vcat(*batch["context"]["image"][0]), "Context"),
                 add_label(vcat(*rgb_gt), "Target (Ground Truth)"),
@@ -698,6 +730,59 @@ class ModelWrapper(LightningModule):
                 step=self.global_step,
                 caption=batch["scene"],
             )
+
+            ########################### Construct normal image. ###########################
+            normal = rearrange(output_softmax.normal[0], "v c h w -> v c (h w)")
+            # transform to world space
+            c2w = batch["target"]["extrinsics"][0]
+            # normal2 = c2w[:3, :3] @ normal.reshape(3, -1)
+            normal2 = torch.bmm(c2w[:, :3, :3], normal)
+            normal = rearrange(normal2, "v c (h w) -> v c h w", h=h, w=w)
+            normal = (normal + 1.) / 2.
+
+            normal_image = hcat(
+                add_label(vcat(*rgb_softmax), f"Color ({batch['target']['index'].tolist()})"),
+                add_label(vcat(*normal), "Normal"),
+            )
+
+            self.logger.log_image(
+                "normal",
+                [prep_image(add_border(normal_image))],
+                step=self.global_step,
+                caption=batch["scene"],
+            )
+
+            ########################### Construct depth normal image. ###########################
+            depth_normal, _ = LossDepthNormalConsistency.depth_to_normal(
+                rearrange(output_softmax.depth, "b v i j -> (b v) i j"),
+                rearrange(batch["target"]["extrinsics"], "b v i j -> (b v) i j"),
+                rearrange(batch['target']['intrinsics'], "b v i j -> (b v) i j"),
+                rearrange(batch['target']['near'], "b v -> (b v)"),
+                rearrange(batch['target']['far'], "b v -> (b v)"),
+                scale_invariant=False
+            )
+            depth_normal = (depth_normal + 1.) / 2.
+
+            depth_normal_image = hcat(
+                add_label(vcat(*rgb_softmax), f"Color ({batch['target']['index'].tolist()})"),
+                add_label(vcat(*depth_normal.permute(0, 3, 1, 2)), "Depth Normal"),
+            )
+
+            self.logger.log_image(
+                "depth_normal",
+                [prep_image(add_border(depth_normal_image))],
+                step=self.global_step,
+                caption=batch["scene"],
+            )
+
+            if self.logger.experiment is not None:
+                self.logger.experiment.log(
+                    {
+                        f"val/opacity_{tag}": wandb.Histogram(
+                            gaussians_softmax.opacities[0].cpu().numpy()
+                        )
+                    }
+                )
 
             if not self.train_cfg.no_log_projections:
                 # Render projections and construct projection image.
@@ -1014,9 +1099,9 @@ class ModelWrapper(LightningModule):
         _, _, _, h, w = batch["context"]["image"].shape
 
         # Color-map the result.
-        def depth_map(result):
+        def depth_map(result: Tensor):
             near = result[result > 0][:16_000_000].quantile(0.01).log()
-            far = result.view(-1)[:16_000_000].quantile(0.99).log()
+            far = result.reshape(-1)[:16_000_000].quantile(0.99).log()
             result = result.log()
             result = 1 - (result - near) / (far - near)
             return apply_color_map_to_image(result, "turbo")

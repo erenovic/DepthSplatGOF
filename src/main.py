@@ -92,7 +92,7 @@ def train(cfg_dict: DictConfig):
             entity=cfg_dict.wandb.entity,
             project=cfg_dict.wandb.project,
             mode=cfg_dict.wandb.mode,
-            name=os.path.basename(cfg_dict.output_dir),
+            name=f"{cfg_dict.wandb.name} ({output_dir.parent.name}/{output_dir.name})",
             tags=cfg_dict.wandb.get("tags", None),
             log_model=False,
             save_dir=output_dir,
@@ -139,8 +139,9 @@ def train(cfg_dict: DictConfig):
         devices=torch.cuda.device_count(),
         strategy='ddp' if torch.cuda.device_count() > 1 else "auto",
         callbacks=callbacks,
+        check_val_every_n_epoch=cfg.trainer.check_val_every_n_epoch,
         val_check_interval=cfg.trainer.val_check_interval,
-        enable_progress_bar=cfg.mode == "test",
+        enable_progress_bar=(cfg.mode == "test"),
         gradient_clip_val=cfg.trainer.gradient_clip_val,
         max_steps=cfg.trainer.max_steps,
         num_sanity_val_steps=cfg.trainer.num_sanity_val_steps,
@@ -203,19 +204,6 @@ def train(cfg_dict: DictConfig):
                     f"Loaded pretrained mvdepth: {cfg.checkpointing.pretrained_mvdepth}"
                 )
             )
-        
-        # load full model
-        if cfg.checkpointing.pretrained_model is not None:
-            pretrained_model = torch.load(cfg.checkpointing.pretrained_model, map_location='cpu')
-            if 'state_dict' in pretrained_model:
-                pretrained_model = pretrained_model['state_dict']
-
-            model_wrapper.load_state_dict(pretrained_model, strict=strict_load)
-            print(
-                cyan(
-                    f"Loaded pretrained weights: {cfg.checkpointing.pretrained_model}"
-                )
-            )
 
         # load pretrained depth
         if cfg.checkpointing.pretrained_depth is not None:
@@ -226,6 +214,19 @@ def train(cfg_dict: DictConfig):
             print(
                 cyan(
                     f"Loaded pretrained depth: {cfg.checkpointing.pretrained_depth}"
+                )
+            )
+
+        # load full model
+        if cfg.checkpointing.pretrained_model is not None:
+            pretrained_model = torch.load(cfg.checkpointing.pretrained_model, map_location='cpu')
+            if 'state_dict' in pretrained_model:
+                pretrained_model = pretrained_model['state_dict']
+
+            model_wrapper.load_state_dict(pretrained_model, strict=strict_load)
+            print(
+                cyan(
+                    f"Loaded pretrained weights: {cfg.checkpointing.pretrained_model}"
                 )
             )
             

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from jaxtyping import Float
+from jaxtyping import Float, Bool
 from torch import Tensor
 
 
@@ -10,3 +10,6 @@ class Gaussians:
     covariances: Float[Tensor, "batch gaussian dim dim"]
     harmonics: Float[Tensor, "batch gaussian 3 d_sh"]
     opacities: Float[Tensor, "batch gaussian"]
+    scales: Float[Tensor, "batch gaussian 3"]
+    rotations: Float[Tensor, "batch gaussian 4"]
+    mask: Bool[Tensor, "batch gaussian"]

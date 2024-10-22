@@ -39,6 +39,7 @@ class EncoderDepthSplatCfg:
     visualizer: EncoderVisualizerDepthSplatCfg
     gaussian_adapter: GaussianAdapterCfg
     opacity_mapping: OpacityMappingCfg
+    min_opacity_for_pruning: float
     gaussians_per_pixel: int
     unimatch_weights_path: str | None
     downscale_factor: int
@@ -83,6 +84,8 @@ class EncoderDepthSplatCfg:
 class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
     def __init__(self, cfg: EncoderDepthSplatCfg) -> None:
         super().__init__(cfg)
+
+        self.min_opacity_for_pruning = cfg.min_opacity_for_pruning
 
         self.depth_predictor = MultiViewUniMatch(
             num_scales=cfg.num_scales,
@@ -410,6 +413,18 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 gaussians.opacities,
                 "b v r srf spp -> b (v r srf spp)",
             ),
+            rearrange(
+                gaussians.scales,
+                "b v r srf spp xyz -> b (v r srf spp) xyz",
+            ),
+            rearrange(
+                gaussians.rotations,
+                "b v r srf spp wxyz -> b (v r srf spp) wxyz",
+            ),
+            rearrange(
+                gaussians.opacities > self.min_opacity_for_pruning,
+                "b v r srf spp -> b (v r srf spp)",
+            )
         )
 
         if self.cfg.return_depth:

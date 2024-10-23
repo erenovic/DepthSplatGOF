@@ -35,6 +35,7 @@ def render(
     gaussian_sh_coefficients: Float[Tensor, "batch gaussian 3 d_sh"],
     gaussian_opacities: Float[Tensor, "batch gaussian"],
     gaussian_mask: Bool[Tensor, "batch gaussian"] | None = None,
+    gaussian_mask_vals: Float[Tensor, "batch gaussian"] | None = None,
     scale_invariant: bool = True,
     use_sh: bool = True,
     subpixel_offset: bool = None,
@@ -79,7 +80,7 @@ def render(
     for i in range(b):
 
         if gaussian_mask is not None:
-            mask = (gaussian_mask[i].float() - gaussian_opacities[i]).detach() + gaussian_opacities[i]
+            mask = (gaussian_mask[i].float() - gaussian_mask_vals[i]).detach() + gaussian_mask_vals[i]
             means = gaussian_means[i]
             # covariances = gaussian_covariances[i] * mask[..., None, None]
             scaling = gaussian_scaling[i] * mask[..., None]

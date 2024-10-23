@@ -11,7 +11,7 @@ from .loss import Loss
 
 
 @dataclass
-class LossOpacityRegularizationCfg:
+class LossMaskRegularizationCfg:
     weights: list[float]
     apply_after_step: int
     warmup_steps: int
@@ -19,12 +19,12 @@ class LossOpacityRegularizationCfg:
 
 
 @dataclass
-class LossOpacityRegularizationCfgWrapper:
-    opacity_reg: LossOpacityRegularizationCfg
+class LossMaskRegularizationCfgWrapper:
+    mask_reg: LossMaskRegularizationCfg
 
 
-class LossOpacityRegularization(
-    Loss[LossOpacityRegularizationCfg, LossOpacityRegularizationCfgWrapper]
+class LossMaskRegularization(
+    Loss[LossMaskRegularizationCfg, LossMaskRegularizationCfgWrapper]
 ):
     def loss_weight(self, global_step: int, max_weight: float) -> float:
         if self.cfg.warmup_steps:
@@ -55,4 +55,4 @@ class LossOpacityRegularization(
         else:
             weight = max_weight
 
-        return weight * torch.mean(gaussians.opacities.abs())
+        return weight * torch.mean(gaussians.mask_vals)

@@ -39,7 +39,7 @@ class EncoderDepthSplatCfg:
     visualizer: EncoderVisualizerDepthSplatCfg
     gaussian_adapter: GaussianAdapterCfg
     opacity_mapping: OpacityMappingCfg
-    min_opacity_for_pruning: float
+    min_mask_for_pruning: float
     gaussians_per_pixel: int
     unimatch_weights_path: str | None
     downscale_factor: int
@@ -87,7 +87,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
     def __init__(self, cfg: EncoderDepthSplatCfg) -> None:
         super().__init__(cfg)
 
-        self.min_opacity_for_pruning = cfg.min_opacity_for_pruning
+        self.min_mask_for_pruning = cfg.min_mask_for_pruning
 
         self.depth_predictor = MultiViewUniMatch(
             num_scales=cfg.num_scales,
@@ -154,6 +154,9 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         num_gaussian_parameters = self.gaussian_adapter.d_in + 2
 
         # predict opacity
+        num_gaussian_parameters += 1
+
+        # predict mask
         num_gaussian_parameters += 1
 
         # concat(img, features, unet_out, match_prob)
@@ -330,7 +333,8 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         # [B, V, H*W, 1, 1]
         opacities = raw_gaussians[..., :1].sigmoid().unsqueeze(-1)
-        raw_gaussians = raw_gaussians[..., 1:]
+        masks = raw_gaussians[..., 1:2].sigmoid().unsqueeze(-1)
+        raw_gaussians = raw_gaussians[..., 2:]
         
         # Convert the features and depths into Gaussians.
         xy_ray, _ = sample_image_grid((h, w), device)
@@ -423,7 +427,11 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 "b v r srf spp wxyz -> b (v r srf spp) wxyz",
             ),
             rearrange(
-                gaussians.opacities > self.min_opacity_for_pruning,
+                masks,
+                "b v r srf spp -> b (v r srf spp)",
+            ),
+            rearrange(
+                masks > self.min_mask_for_pruning,
                 "b v r srf spp -> b (v r srf spp)",
             )
         )

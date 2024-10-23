@@ -551,7 +551,7 @@ class ModelWrapper(LightningModule):
         rgb_gt = batch["target"]["image"][0]
 
         # Save images.
-        if self.test_cfg.save_image:
+        if self.test_cfg.save_image and (batch_idx < 20):
             if self.test_cfg.save_gt_image:
                 for index, color, gt in zip(
                     batch["target"]["index"][0], images_prob, rgb_gt
@@ -779,7 +779,7 @@ class ModelWrapper(LightningModule):
                 self.logger.experiment.log(
                     {
                         f"val/opacity_{tag}": wandb.Histogram(
-                            gaussians_softmax.opacities[0].cpu().numpy()
+                            gaussians_softmax.opacities[0][gaussians_softmax.mask[0]].cpu().numpy()
                         )
                     }
                 )

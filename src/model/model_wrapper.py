@@ -499,7 +499,7 @@ class ModelWrapper(LightningModule):
         path = Path(get_cfg()["output_dir"])
 
         # save depth
-        if self.test_cfg.save_depth:
+        if self.test_cfg.save_depth and (batch_idx < 20):
             if self.train_cfg.forward_depth_only:
                 depth = pred_depths[0].cpu().detach()  # [V, H, W]
             else:
@@ -716,7 +716,11 @@ class ModelWrapper(LightningModule):
                 ssim = compute_ssim(rgb_gt, rgb).mean()
                 self.log(f"val/ssim_{tag}", ssim)
 
-            self.log(f"val/num_gaussians_{tag}", gaussians_softmax.mask[0].sum().item())
+            num_gaussians = (
+                gaussians_softmax.mask[0].sum().item() if gaussians_softmax.mask is not None else
+                gaussians_softmax.means[0].shape[0]
+            )
+            self.log(f"val/num_gaussians_{tag}", num_gaussians)
 
             ########################### Construct comparison image. ###########################
             comparison = hcat(
@@ -776,11 +780,14 @@ class ModelWrapper(LightningModule):
             )
 
             if self.logger.experiment is not None:
+                opacities = (
+                    gaussians_softmax.opacities[0][gaussians_softmax.mask[0]].cpu().numpy()
+                    if gaussians_softmax.mask is not None else
+                    gaussians_softmax.opacities[0].cpu().numpy()
+                )
                 self.logger.experiment.log(
                     {
-                        f"val/opacity_{tag}": wandb.Histogram(
-                            gaussians_softmax.opacities[0][gaussians_softmax.mask[0]].cpu().numpy()
-                        )
+                        f"val/opacity_{tag}": wandb.Histogram(opacities)
                     }
                 )
 

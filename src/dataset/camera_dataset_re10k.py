@@ -147,8 +147,8 @@ class CameraDatasetRE10k(IterableDataset):
                 tgt_cameras = []
                 mesh_cameras = []
 
-                near = torch.Tensor([1.0]).to(images.device)
-                far = torch.Tensor([100.0]).to(images.device)
+                near = torch.Tensor([self.near]).to(images.device)
+                far = torch.Tensor([self.far]).to(images.device)
 
                 for camera_index in mesh_extraction_indices:
                     index = camera_index - min(mesh_extraction_indices)

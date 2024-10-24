@@ -120,6 +120,13 @@ def view_scene(cfg_dict: DictConfig):
         ####### Get the gaussians ###################
         gaussians = get_gaussians(encoder=encoder, cameras=ctxt_cameras)
 
+        num_gaussians = (
+            gaussians.mask.sum().item()
+            if gaussians.mask is not None
+            else gaussians.means.shape[1]
+        )
+        print("Active number of Gaussians:", num_gaussians)
+
         extrinsics = [camera.extrinsics for camera in tgt_cameras]
         intrinsics = [camera.intrinsics for camera in tgt_cameras]
         nears = [camera.znear for camera in tgt_cameras]

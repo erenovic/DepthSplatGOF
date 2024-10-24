@@ -167,14 +167,14 @@ def integrate(
 
     if gaussians.mask is not None:
         gaussian_means = gaussians.means[0][gaussians.mask[0]]
-        gaussian_covariances = gaussians.covariances[0][gaussians.mask[0]]
+        # gaussian_covariances = gaussians.covariances[0][gaussians.mask[0]]
         gaussian_scaling = gaussians.scales[0][gaussians.mask[0]]
         gaussian_rotation = gaussians.rotations[0][gaussians.mask[0]]
         gaussian_sh_coefficients = gaussians.harmonics[0][gaussians.mask[0]]
         gaussian_opacities = gaussians.opacities[0][gaussians.mask[0]]
     else:
         gaussian_means = gaussians.means[0]
-        gaussian_covariances = gaussians.covariances[0]
+        # gaussian_covariances = gaussians.covariances[0]
         gaussian_scaling = gaussians.scales[0]
         gaussian_rotation = gaussians.rotations[0]
         gaussian_sh_coefficients = gaussians.harmonics[0]
@@ -193,7 +193,8 @@ def integrate(
         scale = 1 / view.znear
         extrinsics = extrinsics.clone()
         extrinsics[:3, 3] = extrinsics[:3, 3] * scale[None]
-        gaussian_covariances = gaussian_covariances * (scale[None, None] ** 2)
+        # gaussian_covariances = gaussian_covariances * (scale[None, None] ** 2)
+        gaussian_scaling = gaussian_scaling * scale[None, None]
         gaussian_means = gaussian_means * scale[None]
         near = near * scale
         far = far * scale

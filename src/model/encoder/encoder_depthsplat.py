@@ -425,7 +425,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             rearrange(
                 gaussians.opacities > self.min_opacity_for_pruning,
                 "b v r srf spp -> b (v r srf spp)",
-            )
+            ) if self.min_opacity_for_pruning > 0.0 else None
         )
 
         if self.cfg.return_depth:

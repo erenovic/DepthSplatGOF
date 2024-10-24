@@ -12,4 +12,4 @@ class Gaussians:
     opacities: Float[Tensor, "batch gaussian"]
     scales: Float[Tensor, "batch gaussian 3"]
     rotations: Float[Tensor, "batch gaussian 4"]
-    mask: Bool[Tensor, "batch gaussian"]
+    mask: Bool[Tensor, "batch gaussian"] | None

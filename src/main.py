@@ -15,6 +15,7 @@ from pytorch_lightning.callbacks import (
     ModelCheckpoint,
 )
 from pytorch_lightning.loggers.wandb import WandbLogger
+from pytorch_lightning.strategies import DDPStrategy
 
 from pytorch_lightning.plugins.environments import LightningEnvironment
 
@@ -140,7 +141,11 @@ def train(cfg_dict: DictConfig):
         accelerator="gpu",
         logger=logger,
         devices=torch.cuda.device_count(),
-        strategy='ddp' if torch.cuda.device_count() > 1 else "auto",
+        strategy=DDPStrategy(
+            find_unused_parameters=(
+                True if cfg.optimizer.disable_depth_predictor_optimization else False
+            )
+        ) if torch.cuda.device_count() > 1 else "auto",
         callbacks=callbacks,
         check_val_every_n_epoch=cfg.trainer.check_val_every_n_epoch,
         val_check_interval=cfg.trainer.val_check_interval,
@@ -208,18 +213,6 @@ def train(cfg_dict: DictConfig):
                 )
             )
 
-        # load pretrained depth
-        if cfg.checkpointing.pretrained_depth is not None:
-            pretrained_model = torch.load(cfg.checkpointing.pretrained_depth, map_location='cpu')['model']
-
-            strict_load = True
-            model_wrapper.encoder.depth_predictor.load_state_dict(pretrained_model, strict=strict_load)
-            print(
-                cyan(
-                    f"Loaded pretrained depth: {cfg.checkpointing.pretrained_depth}"
-                )
-            )
-
         # load full model
         if cfg.checkpointing.pretrained_model is not None:
             pretrained_model = torch.load(cfg.checkpointing.pretrained_model, map_location='cpu')
@@ -233,6 +226,18 @@ def train(cfg_dict: DictConfig):
                 )
             )
             
+        # load pretrained depth
+        if cfg.checkpointing.pretrained_depth is not None:
+            pretrained_model = torch.load(cfg.checkpointing.pretrained_depth, map_location='cpu')['model']
+
+            strict_load = True
+            model_wrapper.encoder.depth_predictor.load_state_dict(pretrained_model, strict=strict_load)
+            print(
+                cyan(
+                    f"Loaded pretrained depth: {cfg.checkpointing.pretrained_depth}"
+                )
+            )
+
         trainer.fit(model_wrapper, datamodule=data_module, ckpt_path=checkpoint_path)
     else:
         # load full model

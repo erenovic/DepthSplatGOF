@@ -2,7 +2,7 @@ defaults:
   - view_sampler: boundedv2_360
 
 name: dl3dv
-roots: [datasets/dl3dv]
+roots: [datasets/dl3dv_full]
 make_baseline_1: false
 augment: true
 

@@ -56,6 +56,7 @@ class OptimizerCfg:
     warm_up_steps: int
     lr_monodepth: float
     weight_decay: float
+    disable_depth_predictor_optimization: bool
 
 
 @dataclass
@@ -1155,7 +1156,30 @@ class ModelWrapper(LightningModule):
                 )
 
     def configure_optimizers(self):
-        if self.optimizer_cfg.lr_monodepth > 0:
+        if self.optimizer_cfg.disable_depth_predictor_optimization:
+            params = []
+
+            for name, param in self.named_parameters():
+                if "depth_predictor" not in name:
+                    params.append(param)
+                else:
+                    param.requires_grad = False
+
+            optimizer = torch.optim.AdamW(
+                [{"params": params, "lr": self.optimizer_cfg.lr}],
+                weight_decay=self.optimizer_cfg.weight_decay,
+            )
+
+            scheduler = torch.optim.lr_scheduler.OneCycleLR(
+                optimizer,
+                self.optimizer_cfg.lr,
+                self.trainer.max_steps + 10,
+                pct_start=0.01,
+                cycle_momentum=False,
+                anneal_strategy="cos",
+            )
+        
+        elif self.optimizer_cfg.lr_monodepth > 0:
             pretrained_params = []
             new_params = []
 

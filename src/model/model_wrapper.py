@@ -395,12 +395,12 @@ class ModelWrapper(LightningModule):
 
         pred_depths = None
 
+        (scene,) = batch["scene"]
+        self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
+        path = Path(get_cfg()["output_dir"])
+
         # save input views for visualization
         if self.test_cfg.save_input_images:
-            (scene,) = batch["scene"]
-            self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
-            path = Path(get_cfg()["output_dir"])
-
             input_images = batch["context"]["image"][0]  # [V, 3, H, W]
             index = batch["context"]["index"][0]
             for idx, color in zip(index, input_images):
@@ -494,10 +494,6 @@ class ModelWrapper(LightningModule):
                         (h, w),
                         depth_mode=None,
                     )
-
-        (scene,) = batch["scene"]
-        self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
-        path = Path(get_cfg()["output_dir"])
 
         # save depth
         if self.test_cfg.save_depth and (batch_idx < 20):
@@ -1163,7 +1159,10 @@ class ModelWrapper(LightningModule):
                 if "depth_predictor" not in name:
                     params.append(param)
                 else:
-                    param.requires_grad = False
+                    if ("regressor" in name) or ("upsampler" in name):
+                        params.append(param)
+                    else:
+                        param.requires_grad = False
 
             optimizer = torch.optim.AdamW(
                 [{"params": params, "lr": self.optimizer_cfg.lr}],

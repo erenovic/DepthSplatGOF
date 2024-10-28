@@ -48,6 +48,7 @@ from .encoder.visualization.encoder_visualizer import EncoderVisualizer
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
+# from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
 
 
 @dataclass
@@ -397,19 +398,24 @@ class ModelWrapper(LightningModule):
 
         (scene,) = batch["scene"]
         self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
-        path = Path(get_cfg()["output_dir"])
+        path = Path(get_cfg()["output_dir"]) / scene
+
+        if batch_idx < 20:
+            os.makedirs(path / "input", exist_ok=True)
+            os.makedirs(path / "color", exist_ok=True)
+            os.makedirs(path / "depth", exist_ok=True)
 
         # save input views for visualization
-        if self.test_cfg.save_input_images:
+        if self.test_cfg.save_input_images and (batch_idx < 20):
             input_images = batch["context"]["image"][0]  # [V, 3, H, W]
             index = batch["context"]["index"][0]
             for idx, color in zip(index, input_images):
-                save_image(color, path / scene / f"color/{idx:0>6}.png")
+                save_image(color, path / "input" / f"{idx:0>6}.png")
 
             return
 
         # save depth vis
-        if self.test_cfg.save_depth:
+        if self.test_cfg.save_depth and (batch_idx < 20):
             visualization_dump = {}
         else:
             visualization_dump = None
@@ -522,23 +528,20 @@ class ModelWrapper(LightningModule):
                 if self.test_cfg.save_depth_concat_img:
                     depth_concat.append(depth_viz)
                 else:
-                    save_path = path / scene / f"{idx:0>6}.png"
-                    save_dir = os.path.dirname(save_path)
-                    os.makedirs(save_dir, exist_ok=True)
+                    save_path = path / "depth" / f"{idx:0>6}.png"
                     Image.fromarray(depth_viz).save(save_path)
 
                 # save depth as npy
                 if self.test_cfg.save_depth_npy:
                     depth_npy = depth_i.deach().cpu().numpy()
-                    save_path = path / scene / f"{idx:0>6}.npy"
+                    save_path = path / "depth" / f"{idx:0>6}.npy"
                     np.save(save_path, depth_npy)
 
             if self.test_cfg.save_depth_concat_img:
                 depth_concat = np.concatenate(depth_concat, axis=1)  # [H, VW, 3]
                 concat = np.concatenate((image_concat, depth_concat), axis=0)  # [2H, VW, 3]
 
-                save_path = path / f"{scene}.png"
-                path.mkdir(parents=True, exist_ok=True)
+                save_path = path / "depth" / f"{scene}.png"
                 Image.fromarray(concat).save(save_path)
 
             if self.train_cfg.forward_depth_only:
@@ -553,14 +556,14 @@ class ModelWrapper(LightningModule):
                 for index, color, gt in zip(
                     batch["target"]["index"][0], images_prob, rgb_gt
                 ):
-                    save_image(color, path / scene / f"color/{index:0>6}.png")
-                    save_image(gt, path / scene / f"color/{index:0>6}_gt.png")
+                    save_image(color, path / f"color/{index:0>6}.png")
+                    save_image(gt, path / f"color/{index:0>6}_gt.png")
             else:
                 for index, color in zip(batch["target"]["index"][0], images_prob):
-                    save_image(color, path / scene / f"color/{index:0>6}.png")
+                    save_image(color, path / f"color/{index:0>6}.png")
 
         # save video
-        if self.test_cfg.save_video:
+        if self.test_cfg.save_video and (batch_idx < 20):
             frame_str = "_".join([str(x.item()) for x in batch["context"]["index"][0]])
             save_video(
                 [a for a in images_prob],
@@ -1232,3 +1235,125 @@ class ModelWrapper(LightningModule):
                 "frequency": 1,
             },
         }
+
+    # def mesh_step(self, batch, batch_idx):
+    #     batch: BatchedExample = self.data_shim(batch)
+    #     b, v, _, h, w = batch["target"]["image"].shape
+    #     assert b == 1
+
+    #     pred_depths = None
+
+    #     (scene,) = batch["scene"]
+    #     self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
+    #     path = Path(get_cfg()["output_dir"]) / scene
+
+    #     # save input views for visualization
+    #     if self.test_cfg.save_input_images:
+    #         input_images = batch["context"]["image"][0]  # [V, 3, H, W]
+    #         index = batch["context"]["index"][0]
+    #         for idx, color in zip(index, input_images):
+    #             save_image(color, path / scene / f"color/{idx:0>6}.png")
+
+    #         return
+
+    #     # save depth vis
+    #     if self.test_cfg.save_depth:
+    #         visualization_dump = {}
+    #     else:
+    #         visualization_dump = None
+
+    #     # Render Gaussians.
+    #     with self.benchmarker.time("encoder"):
+    #         gaussians = self.encoder(
+    #             batch["context"],
+    #             self.global_step,
+    #             deterministic=False,
+    #             visualization_dump=visualization_dump,
+    #         )
+
+    #         if isinstance(gaussians, dict):
+    #             pred_depths = gaussians["depths"]
+    #             if "depth" in batch["context"]:
+    #                 depth_gt = batch["context"]["depth"]
+    #             gaussians = gaussians["gaussians"]
+
+    #     num_gaussians = (
+    #         gaussians.mask.sum().item()
+    #         if gaussians.mask is not None
+    #         else gaussians.means.shape[1]
+    #     )
+    #     print("Active number of Gaussians:", num_gaussians)
+
+    #     # Save predicted depth images
+    #     if self.test_cfg.save_depth:
+    #         depth = pred_depths[0].cpu().detach()  # [V, H, W]
+
+    #         breakpoint()
+
+    #         depth_concat = []
+    #         for depth_i in depth:
+    #             depth_viz = viz_depth_tensor(
+    #                 1.0 / depth_i, return_numpy=True
+    #             )  # [H, W, 3]
+    #             depth_concat.append(depth_viz)
+
+    #         depth_concat = np.concatenate(depth_concat, axis=1)  # [H, VW, 3]
+    #         images = batch["context"]["image"]
+    #         breakpoint()
+    #         images = rearrange(images, "v c h w -> h (v w) c")
+    #         image_concat = (images.detach().cpu().numpy() * 255).astype(np.uint8)  # [H, VW, 3]
+    #         depth_predictor_img = np.concatenate((image_concat, depth_concat), axis=0)  # [2H, VW, 3]
+    #         Image.fromarray(depth_predictor_img).save(path / "depth.png")
+
+    #     with self.benchmarker.time("decoder", num_calls=v):
+    #         output = self.decoder.forward(
+    #             gaussians,
+    #             batch["target"]["extrinsics"],
+    #             batch["target"]["intrinsics"],
+    #             batch["target"]["near"],
+    #             batch["target"]["far"],
+    #             (h, w),
+    #             depth_mode=None,
+    #         )
+        
+    #     color_pred = output.color[0]
+    #     color_tgt = batch["target"]["image"][0]
+    #     color_ctxt = batch["target"]["image"][0]
+
+    #     cam_ids_ctxt = batch["context"]["index"][0]
+    #     cam_ids_tgt = batch["target"]["index"][0]
+
+    #     # Construct comparison image.
+    #     comparison = hcat(
+    #         add_label(vcat(*color_ctxt), f"Context ({cam_ids_ctxt})"),
+    #         add_label(vcat(*color_tgt), f"Target (Ground Truth {cam_ids_tgt})"),
+    #         add_label(vcat(*color_pred), "Target (Softmax)"),
+    #     )
+    #     prepared_image = prep_image(add_border(comparison))
+    #     Image.fromarray(prepared_image).save(path / "color.png")
+
+    #     # Construct normal image.
+    #     h, w = output.normal[0].shape[-2:]
+    #     normal = rearrange(output.normal[0], "v c h w -> v c (h w)")
+
+    #     # transform to world space
+    #     c2w = torch.stack([camera.extrinsics for camera in tgt_cameras])
+
+    #     normal2 = torch.bmm(c2w[:, :3, :3], normal)
+    #     normal = rearrange(normal2, "v c (h w) -> v c h w", h=h, w=w)
+    #     normal = (normal + 1.) / 2.
+    #     normal_images = [vcat(rgb, normal) for rgb, normal in zip(color_pred, normal)]
+    #     normal_images = hcat(*normal_images)
+    #     Image.fromarray(prep_image(normal_images)).save(path / "normal.png")
+
+    #     # Extract mesh
+    #     marching_tetrahedra_with_binary_search(
+    #         render_path=path / scene,
+    #         views=mesh_cameras,
+    #         gaussians=gaussians,
+    #         background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
+    #         kernel_size=0.0,
+    #         filter_mesh=cfg_dict['filter_mesh'],
+    #         texture_mesh=cfg_dict['texture_mesh'],
+    #         n_binary_steps=cfg_dict['n_binary_steps']
+    #     )

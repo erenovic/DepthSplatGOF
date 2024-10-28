@@ -23,7 +23,7 @@ with install_import_hook(
     from src.config import load_typed_root_config
     from src.global_cfg import set_cfg
     
-    from src.dataset.camera import Camera
+    from src.dataset.camera import Camera, patch_shim
     from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
     from src.model.decoder.decoder import DecoderOutput
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
@@ -59,7 +59,7 @@ def get_gaussians(encoder: EncoderDepthSplat, cameras: list[Camera], step: int =
         "far": fars,
         "image": images,
     }
-
+   
     visualization_dump = {}
     gaussians = encoder.forward(
         context_dict, step, deterministic=False, scene_names=scene_names,
@@ -129,10 +129,20 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
     ####### Get the dataset #####################
     dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
+    root_save_dir =  (
+        Path(cfg_dict.output_dir) /
+        cfg.dataset.view_sampler.index_path.name.split(".")[0] /
+        f"iter_{cfg_dict['iteration']}"
+    )
+
     for (ctxt_cameras, tgt_cameras, mesh_cameras) in dataset:
+        ctxt_cameras = patch_shim(ctxt_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
+        tgt_cameras = patch_shim(tgt_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
+        mesh_cameras = patch_shim(mesh_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
+
         scene = ctxt_cameras[0].image_name.split("_")[0]
 
-        save_dir = model_dir / "mesh_for_scene" / cfg.dataset.name / scene / f"iter_{cfg_dict['iteration']}"
+        save_dir = root_save_dir / scene / f"iter_{cfg_dict['iteration']}"
         makedirs(save_dir, exist_ok=True)
 
         ####### Get the gaussians ###################

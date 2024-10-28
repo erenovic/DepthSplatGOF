@@ -28,19 +28,27 @@ class CameraDatasetDL3DVCfg(DatasetCfgCommon):
     augment: bool
     test_len: int
     test_chunk_interval: int
-    # test_times_per_scene: int
+    train_times_per_scene: int
+    test_times_per_scene: int
+    ori_image_shape: list[int]
     scene_ids: list[str]
     skip_bad_shape: bool = True
     near: float = -1.0
     far: float = -1.0
     baseline_scale_bounds: bool = True
     shuffle_val: bool = True
-    train_times_per_scene: int = 1
+    no_mix_test_set: bool = True
+    load_depth: bool = False
+    min_views: int = 0
+    max_views: int = 0
     highres: bool = False
+    sort_target_index: Optional[bool] = False
+    overfit_max_views: Optional[int] = None
+    sort_context_index: Optional[bool] = False
     use_index_to_load_chunk: Optional[bool] = False
 
 
-class CameraDatasetRE10k(IterableDataset):
+class CameraDatasetDL3DV(IterableDataset):
     cfg: CameraDatasetDL3DVCfg
     stage: Stage
     view_sample: ViewSampler
@@ -122,21 +130,16 @@ class CameraDatasetRE10k(IterableDataset):
                             context_indices.max().item()+1
                         )
                     ]
-                    c_list = [
-                        (
-                            context_indices.sort()[0]
-                            if self.cfg.sort_context_index
-                            else context_indices
-                        )
-                    ]
-                    t_list = [
-                        (
-                            target_indices.sort()[0]
-                            if self.cfg.sort_target_index
-                            else target_indices
-                        )
-                    ]
-                    breakpoint()
+                    context_indices = (
+                        context_indices.sort()[0]
+                        if self.cfg.sort_context_index
+                        else context_indices
+                    )
+                    target_indices = (
+                        target_indices.sort()[0]
+                        if self.cfg.sort_target_index
+                        else target_indices
+                    )
                     # reverse the context
                     # context_indices = torch.flip(context_indices, dims=[0])
                     # print(context_indices)
@@ -150,7 +153,33 @@ class CameraDatasetRE10k(IterableDataset):
 
                 # Load the images.
                 images = [sample['images'][index] for index in mesh_extraction_indices]
-                images = self.convert_images(images).to(torch.device("cuda"))
+                
+                try:
+                    images = self.convert_images(images).to(torch.device("cuda"))
+                except OSError:
+                    # some data might be corrupted
+                    continue
+
+                # Skip the example if the images don't have the right shape.
+                expected_shape = tuple([3, *self.cfg.ori_image_shape])  # (3, 270, 480) or (3, 540, 960)
+
+                images_invalid = images.shape[1:] != expected_shape
+
+                if self.cfg.skip_bad_shape and (images_invalid):
+                    print(
+                        f"Skipped bad example {sample['key']}. Context shape was "
+                        f"{images.shape}, target shape was "
+                        f"{images.shape}, and expected shape was {expected_shape}"
+                    )
+                    continue
+
+                # check the extrinsics
+                if any(torch.isnan(torch.det(extrinsics[mesh_extraction_indices][:, :3, :3]))):
+                    # print('invalid extrinsics')
+                    continue
+                if not torch.allclose(torch.det(extrinsics[mesh_extraction_indices][:, :3, :3]), torch.det(extrinsics[target_indices][:, :3, :3]).new_tensor(1)):
+                    # print('invalid extrinsics')
+                    continue
 
                 intrinsics = intrinsics[mesh_extraction_indices].to(images.device)
                 extrinsics = extrinsics[mesh_extraction_indices].to(images.device)

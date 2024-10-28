@@ -28,7 +28,7 @@ from ..loss import Loss
 from ..loss.loss_depth_normal_consistency import LossDepthNormalConsistency
 from ..misc.benchmarker import Benchmarker
 from ..misc.image_io import prep_image, save_image, save_video
-from ..misc.LocalLogger import LOG_PATH, LocalLogger
+from ..misc.LocalLogger import LocalLogger
 from ..misc.step_tracker import StepTracker
 from ..visualization.annotation import add_label
 from ..visualization.camera_trajectory.interpolation import (
@@ -48,6 +48,7 @@ from .encoder.visualization.encoder_visualizer import EncoderVisualizer
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
+# from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
 
 
 @dataclass
@@ -56,6 +57,7 @@ class OptimizerCfg:
     warm_up_steps: int
     lr_monodepth: float
     weight_decay: float
+    disable_depth_predictor_optimization: bool
 
 
 @dataclass
@@ -158,7 +160,7 @@ class ModelWrapper(LightningModule):
 
         # Run the model.
         gaussians = self.encoder(
-            batch["context"], self.global_step, False, scene_names=batch["scene"]
+            batch["context"], self.global_step, False, scene_names=batch["scene"],
         )
 
         if isinstance(gaussians, dict):
@@ -394,21 +396,26 @@ class ModelWrapper(LightningModule):
 
         pred_depths = None
 
-        # save input views for visualization
-        if self.test_cfg.save_input_images:
-            (scene,) = batch["scene"]
-            self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
-            path = Path(get_cfg()["output_dir"])
+        (scene,) = batch["scene"]
+        self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
+        path = Path(get_cfg()["output_dir"]) / scene
 
+        if batch_idx < 20:
+            os.makedirs(path / "input", exist_ok=True)
+            os.makedirs(path / "color", exist_ok=True)
+            os.makedirs(path / "depth", exist_ok=True)
+
+        # save input views for visualization
+        if self.test_cfg.save_input_images and (batch_idx < 20):
             input_images = batch["context"]["image"][0]  # [V, 3, H, W]
             index = batch["context"]["index"][0]
             for idx, color in zip(index, input_images):
-                save_image(color, path / scene / f"color/{idx:0>6}.png")
+                save_image(color, path / "input" / f"{idx:0>6}.png")
 
             return
 
         # save depth vis
-        if self.test_cfg.save_depth:
+        if self.test_cfg.save_depth and (batch_idx < 20):
             visualization_dump = {}
         else:
             visualization_dump = None
@@ -494,12 +501,8 @@ class ModelWrapper(LightningModule):
                         depth_mode=None,
                     )
 
-        (scene,) = batch["scene"]
-        self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
-        path = Path(get_cfg()["output_dir"])
-
         # save depth
-        if self.test_cfg.save_depth:
+        if self.test_cfg.save_depth and (batch_idx < 20):
             if self.train_cfg.forward_depth_only:
                 depth = pred_depths[0].cpu().detach()  # [V, H, W]
             else:
@@ -525,23 +528,20 @@ class ModelWrapper(LightningModule):
                 if self.test_cfg.save_depth_concat_img:
                     depth_concat.append(depth_viz)
                 else:
-                    save_path = path / scene / f"{idx:0>6}.png"
-                    save_dir = os.path.dirname(save_path)
-                    os.makedirs(save_dir, exist_ok=True)
+                    save_path = path / "depth" / f"{idx:0>6}.png"
                     Image.fromarray(depth_viz).save(save_path)
 
                 # save depth as npy
                 if self.test_cfg.save_depth_npy:
                     depth_npy = depth_i.deach().cpu().numpy()
-                    save_path = path / scene / f"{idx:0>6}.npy"
+                    save_path = path / "depth" / f"{idx:0>6}.npy"
                     np.save(save_path, depth_npy)
 
             if self.test_cfg.save_depth_concat_img:
                 depth_concat = np.concatenate(depth_concat, axis=1)  # [H, VW, 3]
                 concat = np.concatenate((image_concat, depth_concat), axis=0)  # [2H, VW, 3]
 
-                save_path = path / f"{scene}.png"
-                path.mkdir(parents=True, exist_ok=True)
+                save_path = path / "depth" / f"{scene}.png"
                 Image.fromarray(concat).save(save_path)
 
             if self.train_cfg.forward_depth_only:
@@ -551,19 +551,19 @@ class ModelWrapper(LightningModule):
         rgb_gt = batch["target"]["image"][0]
 
         # Save images.
-        if self.test_cfg.save_image:
+        if self.test_cfg.save_image and (batch_idx < 20):
             if self.test_cfg.save_gt_image:
                 for index, color, gt in zip(
                     batch["target"]["index"][0], images_prob, rgb_gt
                 ):
-                    save_image(color, path / scene / f"color/{index:0>6}.png")
-                    save_image(gt, path / scene / f"color/{index:0>6}_gt.png")
+                    save_image(color, path / f"color/{index:0>6}.png")
+                    save_image(gt, path / f"color/{index:0>6}_gt.png")
             else:
                 for index, color in zip(batch["target"]["index"][0], images_prob):
-                    save_image(color, path / scene / f"color/{index:0>6}.png")
+                    save_image(color, path / f"color/{index:0>6}.png")
 
         # save video
-        if self.test_cfg.save_video:
+        if self.test_cfg.save_video and (batch_idx < 20):
             frame_str = "_".join([str(x.item()) for x in batch["context"]["index"][0]])
             save_video(
                 [a for a in images_prob],
@@ -690,7 +690,7 @@ class ModelWrapper(LightningModule):
 
             self.logger.log_image(
                 "depth",
-                [concat],
+                [concat.permute(1, 2, 0).numpy().astype(np.uint8)],
                 step=self.global_step,
                 caption=batch["scene"],
             )
@@ -716,7 +716,11 @@ class ModelWrapper(LightningModule):
                 ssim = compute_ssim(rgb_gt, rgb).mean()
                 self.log(f"val/ssim_{tag}", ssim)
 
-            self.log(f"val/num_gaussians_{tag}", gaussians_softmax.mask[0].sum().item())
+            num_gaussians = (
+                gaussians_softmax.mask[0].sum().item() if gaussians_softmax.mask is not None else
+                gaussians_softmax.means[0].shape[0]
+            )
+            self.log(f"val/num_gaussians_{tag}", num_gaussians)
 
             ########################### Construct comparison image. ###########################
             comparison = hcat(
@@ -759,7 +763,7 @@ class ModelWrapper(LightningModule):
                 rearrange(batch['target']['intrinsics'], "b v i j -> (b v) i j"),
                 rearrange(batch['target']['near'], "b v -> (b v)"),
                 rearrange(batch['target']['far'], "b v -> (b v)"),
-                scale_invariant=False
+                scale_invariant=True
             )
             depth_normal = (depth_normal + 1.) / 2.
 
@@ -776,11 +780,14 @@ class ModelWrapper(LightningModule):
             )
 
             if self.logger.experiment is not None:
+                opacities = (
+                    gaussians_softmax.opacities[0][gaussians_softmax.mask[0]].cpu().numpy()
+                    if gaussians_softmax.mask is not None else
+                    gaussians_softmax.opacities[0].cpu().numpy()
+                )
                 self.logger.experiment.log(
                     {
-                        f"val/opacity_{tag}": wandb.Histogram(
-                            gaussians_softmax.opacities[0].cpu().numpy()
-                        )
+                        f"val/opacity_{tag}": wandb.Histogram(opacities)
                     }
                 )
 
@@ -1141,14 +1148,40 @@ class ModelWrapper(LightningModule):
             for key, value in visualizations.items():
                 tensor = value._prepare_video(value.data)
                 clip = mpy.ImageSequenceClip(list(tensor), fps=value._fps)
-                dir = LOG_PATH / key
+                dir = self.logger.save_dir / key
                 dir.mkdir(exist_ok=True, parents=True)
                 clip.write_videofile(
                     str(dir / f"{self.global_step:0>6}.mp4"), logger=None
                 )
 
     def configure_optimizers(self):
-        if self.optimizer_cfg.lr_monodepth > 0:
+        if self.optimizer_cfg.disable_depth_predictor_optimization:
+            params = []
+
+            for name, param in self.named_parameters():
+                if "depth_predictor" not in name:
+                    params.append(param)
+                else:
+                    if ("regressor" in name) or ("upsampler" in name):
+                        params.append(param)
+                    else:
+                        param.requires_grad = False
+
+            optimizer = torch.optim.AdamW(
+                [{"params": params, "lr": self.optimizer_cfg.lr}],
+                weight_decay=self.optimizer_cfg.weight_decay,
+            )
+
+            scheduler = torch.optim.lr_scheduler.OneCycleLR(
+                optimizer,
+                self.optimizer_cfg.lr,
+                self.trainer.max_steps + 10,
+                pct_start=0.01,
+                cycle_momentum=False,
+                anneal_strategy="cos",
+            )
+        
+        elif self.optimizer_cfg.lr_monodepth > 0:
             pretrained_params = []
             new_params = []
 
@@ -1202,3 +1235,125 @@ class ModelWrapper(LightningModule):
                 "frequency": 1,
             },
         }
+
+    # def mesh_step(self, batch, batch_idx):
+    #     batch: BatchedExample = self.data_shim(batch)
+    #     b, v, _, h, w = batch["target"]["image"].shape
+    #     assert b == 1
+
+    #     pred_depths = None
+
+    #     (scene,) = batch["scene"]
+    #     self.test_cfg.output_path = os.path.join(get_cfg()["output_dir"], "test")
+    #     path = Path(get_cfg()["output_dir"]) / scene
+
+    #     # save input views for visualization
+    #     if self.test_cfg.save_input_images:
+    #         input_images = batch["context"]["image"][0]  # [V, 3, H, W]
+    #         index = batch["context"]["index"][0]
+    #         for idx, color in zip(index, input_images):
+    #             save_image(color, path / scene / f"color/{idx:0>6}.png")
+
+    #         return
+
+    #     # save depth vis
+    #     if self.test_cfg.save_depth:
+    #         visualization_dump = {}
+    #     else:
+    #         visualization_dump = None
+
+    #     # Render Gaussians.
+    #     with self.benchmarker.time("encoder"):
+    #         gaussians = self.encoder(
+    #             batch["context"],
+    #             self.global_step,
+    #             deterministic=False,
+    #             visualization_dump=visualization_dump,
+    #         )
+
+    #         if isinstance(gaussians, dict):
+    #             pred_depths = gaussians["depths"]
+    #             if "depth" in batch["context"]:
+    #                 depth_gt = batch["context"]["depth"]
+    #             gaussians = gaussians["gaussians"]
+
+    #     num_gaussians = (
+    #         gaussians.mask.sum().item()
+    #         if gaussians.mask is not None
+    #         else gaussians.means.shape[1]
+    #     )
+    #     print("Active number of Gaussians:", num_gaussians)
+
+    #     # Save predicted depth images
+    #     if self.test_cfg.save_depth:
+    #         depth = pred_depths[0].cpu().detach()  # [V, H, W]
+
+    #         breakpoint()
+
+    #         depth_concat = []
+    #         for depth_i in depth:
+    #             depth_viz = viz_depth_tensor(
+    #                 1.0 / depth_i, return_numpy=True
+    #             )  # [H, W, 3]
+    #             depth_concat.append(depth_viz)
+
+    #         depth_concat = np.concatenate(depth_concat, axis=1)  # [H, VW, 3]
+    #         images = batch["context"]["image"]
+    #         breakpoint()
+    #         images = rearrange(images, "v c h w -> h (v w) c")
+    #         image_concat = (images.detach().cpu().numpy() * 255).astype(np.uint8)  # [H, VW, 3]
+    #         depth_predictor_img = np.concatenate((image_concat, depth_concat), axis=0)  # [2H, VW, 3]
+    #         Image.fromarray(depth_predictor_img).save(path / "depth.png")
+
+    #     with self.benchmarker.time("decoder", num_calls=v):
+    #         output = self.decoder.forward(
+    #             gaussians,
+    #             batch["target"]["extrinsics"],
+    #             batch["target"]["intrinsics"],
+    #             batch["target"]["near"],
+    #             batch["target"]["far"],
+    #             (h, w),
+    #             depth_mode=None,
+    #         )
+        
+    #     color_pred = output.color[0]
+    #     color_tgt = batch["target"]["image"][0]
+    #     color_ctxt = batch["target"]["image"][0]
+
+    #     cam_ids_ctxt = batch["context"]["index"][0]
+    #     cam_ids_tgt = batch["target"]["index"][0]
+
+    #     # Construct comparison image.
+    #     comparison = hcat(
+    #         add_label(vcat(*color_ctxt), f"Context ({cam_ids_ctxt})"),
+    #         add_label(vcat(*color_tgt), f"Target (Ground Truth {cam_ids_tgt})"),
+    #         add_label(vcat(*color_pred), "Target (Softmax)"),
+    #     )
+    #     prepared_image = prep_image(add_border(comparison))
+    #     Image.fromarray(prepared_image).save(path / "color.png")
+
+    #     # Construct normal image.
+    #     h, w = output.normal[0].shape[-2:]
+    #     normal = rearrange(output.normal[0], "v c h w -> v c (h w)")
+
+    #     # transform to world space
+    #     c2w = torch.stack([camera.extrinsics for camera in tgt_cameras])
+
+    #     normal2 = torch.bmm(c2w[:, :3, :3], normal)
+    #     normal = rearrange(normal2, "v c (h w) -> v c h w", h=h, w=w)
+    #     normal = (normal + 1.) / 2.
+    #     normal_images = [vcat(rgb, normal) for rgb, normal in zip(color_pred, normal)]
+    #     normal_images = hcat(*normal_images)
+    #     Image.fromarray(prep_image(normal_images)).save(path / "normal.png")
+
+    #     # Extract mesh
+    #     marching_tetrahedra_with_binary_search(
+    #         render_path=path / scene,
+    #         views=mesh_cameras,
+    #         gaussians=gaussians,
+    #         background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
+    #         kernel_size=0.0,
+    #         filter_mesh=cfg_dict['filter_mesh'],
+    #         texture_mesh=cfg_dict['texture_mesh'],
+    #         n_binary_steps=cfg_dict['n_binary_steps']
+    #     )

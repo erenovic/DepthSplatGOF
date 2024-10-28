@@ -12,6 +12,8 @@ from io import BytesIO
 from einops import rearrange
 from os import makedirs
 import warnings
+import numpy as np
+from einops import rearrange
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -21,7 +23,7 @@ with install_import_hook(
     from src.config import load_typed_root_config
     from src.global_cfg import set_cfg
     
-    from src.dataset.camera import Camera
+    from src.dataset.camera import Camera, patch_shim
     from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
     from src.model.decoder.decoder import DecoderOutput
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
@@ -34,7 +36,7 @@ with install_import_hook(
     from src.visualization.annotation import add_label
     from src.misc.image_io import prep_image
     from src.visualization.vis_entropy import entropy_map
-    from src.visualization.vis_depth import depth_map
+    from src.visualization.vis_depth import depth_map, viz_depth_tensor
 
 
 def cyan(text: str) -> str:
@@ -49,7 +51,7 @@ def get_gaussians(encoder: EncoderDepthSplat, cameras: list[Camera], step: int =
     nears = torch.stack([camera.znear for camera in cameras]).transpose(0, 1)
     fars = torch.stack([camera.zfar for camera in cameras]).transpose(0, 1)
     images = torch.stack([camera.original_image for camera in cameras]).unsqueeze(0)
-
+    
     context_dict = {
         "extrinsics": extrinsics,
         "intrinsics": intrinsics,
@@ -57,7 +59,7 @@ def get_gaussians(encoder: EncoderDepthSplat, cameras: list[Camera], step: int =
         "far": fars,
         "image": images,
     }
-
+   
     visualization_dump = {}
     gaussians = encoder.forward(
         context_dict, step, deterministic=False, scene_names=scene_names,
@@ -79,7 +81,8 @@ def render_depth_and_normal(decoder: DecoderSplattingCUDA, gaussians: Gaussians,
         intrinsics=intrinsics,
         near=nears, far=fars,
         image_shape=(h, w),
-        scale_invariant=False
+        scale_invariant=True,
+        depth_mode=None
     )
     return decoder_output
 
@@ -126,11 +129,50 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
     ####### Get the dataset #####################
     dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
+    root_save_dir =  (
+        Path(cfg_dict.output_dir) /
+        cfg.dataset.view_sampler.index_path.name.split(".")[0] /
+        f"iter_{cfg_dict['iteration']}"
+    )
+
     for (ctxt_cameras, tgt_cameras, mesh_cameras) in dataset:
+        ctxt_cameras = patch_shim(ctxt_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
+        tgt_cameras = patch_shim(tgt_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
+        mesh_cameras = patch_shim(mesh_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
+
         scene = ctxt_cameras[0].image_name.split("_")[0]
+
+        save_dir = root_save_dir / scene / f"iter_{cfg_dict['iteration']}"
+        makedirs(save_dir, exist_ok=True)
 
         ####### Get the gaussians ###################
         gaussians, visualization_dump = get_gaussians(encoder=encoder, cameras=ctxt_cameras)
+
+        num_gaussians = (
+            gaussians.mask.sum().item()
+            if gaussians.mask is not None
+            else gaussians.means.shape[1]
+        )
+        print("Active number of Gaussians:", num_gaussians)
+
+        ####### Render depth predictor depth ########
+        depth = (
+            visualization_dump["depth"][0, :, :, :, 0, 0].cpu().detach()
+        )  # [V, H, W]
+
+        depth_concat = []
+        for depth_i in depth:
+            depth_viz = viz_depth_tensor(
+                1.0 / depth_i, return_numpy=True
+            )  # [H, W, 3]
+            depth_concat.append(depth_viz)
+
+        depth_concat = np.concatenate(depth_concat, axis=1)  # [H, VW, 3]
+        images = torch.stack([camera.original_image for camera in ctxt_cameras])
+        images = rearrange(images, "v c h w -> h (v w) c")
+        image_concat = (images.detach().cpu().numpy() * 255).astype(np.uint8)  # [H, VW, 3]
+        depth_predictor_img = np.concatenate((image_concat, depth_concat), axis=0)  # [2H, VW, 3]
+        Image.fromarray(depth_predictor_img).save(save_dir / "depth_predictor.png")
 
         ####### Render depth and NVS ################
         decoder_output = render_depth_and_normal(decoder, gaussians, tgt_cameras)
@@ -149,9 +191,6 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             add_label(vcat(*color_pred), "Target (Softmax)"),
         )
         prepared_image = prep_image(add_border(comparison))
-
-        save_dir = model_dir / "mesh_for_scene" / cfg.dataset.name / scene / f"iter_{cfg_dict['iteration']}"
-        makedirs(save_dir, exist_ok=True)
 
         Image.fromarray(prepared_image).save(save_dir / "color.png")
 

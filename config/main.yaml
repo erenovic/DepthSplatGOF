@@ -40,6 +40,7 @@ optimizer:
   lr_monodepth: 2.e-6
   warm_up_steps: 2000
   weight_decay: 0.01
+  disable_depth_predictor_optimization: false
 
 checkpointing:
   load: null
@@ -92,6 +93,7 @@ trainer:
   val_check_interval: 1000
   gradient_clip_val: 0.5
   num_sanity_val_steps: 2
+  num_nodes: 1
 
 output_dir: null
 

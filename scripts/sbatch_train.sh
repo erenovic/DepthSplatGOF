@@ -6,15 +6,13 @@
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 ########SBATCH --ntasks=2              # total number of tasks (CPU cores)
 #SBATCH --ntasks-per-node=2
-##SBATCH --gpus-per-node=2
 #SBATCH --gpus=rtx_4090:2
-########SBATCH --cpus-per-task=3
 #SBATCH --ntasks=2
 #SBATCH --cpus-per-task=5
 #SBATCH --mem-per-cpu=10g
 #SBATCH --gres=gpumem:24g        # gpu per node
 ##SBATCH --constraint=rtx_4090
-#SBATCH --time=96:00:00
+#SBATCH --time=48:00:00
 
 #SBATCH --output=./slurm_files/%x-%j.out
 #SBATCH --error=./slurm_files/%x-%j.err
@@ -71,7 +69,8 @@ srun --gpus=2 --gres=gpumem:24g --cpus-per-task=5 --mem-per-cpu=10g --ntasks=2 \
         model.encoder.feature_upsampler_channels=64 \
         model.encoder.return_depth=true \
         checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
-        wandb.project=depthsplat
+        wandb.project=depthsplat \
+        wandb.name=softmask_re10k
         # checkpointing.pretrained_monodepth=pretrained/depth_anything_v2_vits.pth \
         # checkpointing.pretrained_mvdepth=pretrained/gmflow-scale1-things-e9887eda.pth \
         

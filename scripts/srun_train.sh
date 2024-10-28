@@ -65,7 +65,7 @@ nvcc --version
 #     trainer.num_nodes=1
 
 python -m src.main +experiment=re10k \
-    data_loader.train.batch_size=1 \
+    data_loader.train.batch_size=3 \
     dataset.test_chunk_interval=10 \
     trainer.max_steps=150000 \
     train.no_log_projections=true \
@@ -75,7 +75,8 @@ python -m src.main +experiment=re10k \
     model.encoder.feature_upsampler_channels=64 \
     model.encoder.return_depth=true \
     checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
-    wandb.project=depthsplat
+    wandb.project=depthsplat \
+    wandb.mode=disabled
     # checkpointing.pretrained_monodepth=pretrained/depth_anything_v2_vits.pth \
     # checkpointing.pretrained_mvdepth=pretrained/gmflow-scale1-things-e9887eda.pth \
     

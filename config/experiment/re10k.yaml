@@ -3,7 +3,7 @@
 defaults:
   - override /dataset: re10k
   - override /model/encoder: depthsplat
-  - override /loss: [mse, lpips, opacity_reg]
+  - override /loss: [mse, lpips, depth_distortion]
 
 wandb:
   name: re10k

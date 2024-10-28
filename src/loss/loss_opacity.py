@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 import torch
-from einops import rearrange, repeat
 from jaxtyping import Float
 from torch import Tensor
 
@@ -9,12 +8,11 @@ from ..dataset.types import BatchedExample
 from ..model.decoder.decoder import DecoderOutput
 from ..model.types import Gaussians
 from .loss import Loss
-from src.geometry.projection import get_fov
 
 
 @dataclass
 class LossOpacityRegularizationCfg:
-    weight: float
+    weights: list[float]
     apply_after_step: int
     warmup_steps: int
     has_weight_schedule: bool
@@ -28,9 +26,7 @@ class LossOpacityRegularizationCfgWrapper:
 class LossOpacityRegularization(
     Loss[LossOpacityRegularizationCfg, LossOpacityRegularizationCfgWrapper]
 ):
-    def loss_weight(self, global_step: int) -> float:
-        max_weight = self.cfg.weight
-
+    def loss_weight(self, global_step: int, max_weight: float) -> float:
         if self.cfg.warmup_steps:
             warmup_steps = self.cfg.warmup_steps
             scale = min(1.0, float(global_step - self.cfg.apply_after_step) / warmup_steps)
@@ -46,15 +42,17 @@ class LossOpacityRegularization(
         gaussians: Gaussians,
         global_step: int,
         valid_depth_mask: Tensor | None,
+        num_gaussians_level: int = 0
     ) -> Float[Tensor, ""]:
         
         # Before the specified step, don't apply the loss.
         if global_step < self.cfg.apply_after_step:
             return torch.tensor(0, dtype=torch.float32, device=prediction.depth.device)
         
+        max_weight = self.cfg.weights[num_gaussians_level]
         if self.cfg.has_weight_schedule:
-            weight = self.loss_weight(global_step)
+            weight = self.loss_weight(global_step, max_weight)
         else:
-            weight = self.cfg.weight
+            weight = max_weight
 
         return weight * torch.mean(gaussians.opacities.abs())

@@ -431,6 +431,8 @@ class ViserViewer:
 
             self.edge_cams = [cam_a, cam_b]
 
+            print("--->", gaussians.mask.sum().item(), "points in the scene")
+
             # Create an infinite loop and break it when the stop_continue_button is clicked
             # or it does not exist (self.stop_continue_button = False)
             while True:

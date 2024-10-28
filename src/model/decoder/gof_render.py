@@ -52,7 +52,8 @@ def render(
         scale = 1 / near
         extrinsics = extrinsics.clone()
         extrinsics[..., :3, 3] = extrinsics[..., :3, 3] * scale[:, None]
-        gaussian_covariances = gaussian_covariances * (scale[:, None, None, None] ** 2)
+        # gaussian_covariances = gaussian_covariances * (scale[:, None, None, None] ** 2)
+        gaussian_scaling = gaussian_scaling * scale[:, None, None]
         gaussian_means = gaussian_means * scale[:, None, None]
         near = near * scale
         far = far * scale
@@ -78,12 +79,13 @@ def render(
     for i in range(b):
 
         if gaussian_mask is not None:
-            means = gaussian_means[i][gaussian_mask[i]]
-            # covariances = gaussian_covariances[i][visible_gaussians]
-            scaling = gaussian_scaling[i][gaussian_mask[i]]
-            rotation = gaussian_rotation[i][gaussian_mask[i]]
-            sh_coefficients = shs[i][gaussian_mask[i]]
-            opacities = gaussian_opacities[i][gaussian_mask[i]]
+            mask = (gaussian_mask[i].float() - gaussian_opacities[i]).detach() + gaussian_opacities[i]
+            means = gaussian_means[i]
+            # covariances = gaussian_covariances[i] * mask[..., None, None]
+            scaling = gaussian_scaling[i] * mask[..., None]
+            rotation = gaussian_rotation[i]
+            sh_coefficients = shs[i]
+            opacities = gaussian_opacities[i] * mask
         else:
             means = gaussian_means[i]
             # covariances = gaussian_covariances[i]
@@ -165,14 +167,14 @@ def integrate(
 
     if gaussians.mask is not None:
         gaussian_means = gaussians.means[0][gaussians.mask[0]]
-        gaussian_covariances = gaussians.covariances[0][gaussians.mask[0]]
+        # gaussian_covariances = gaussians.covariances[0][gaussians.mask[0]]
         gaussian_scaling = gaussians.scales[0][gaussians.mask[0]]
         gaussian_rotation = gaussians.rotations[0][gaussians.mask[0]]
         gaussian_sh_coefficients = gaussians.harmonics[0][gaussians.mask[0]]
         gaussian_opacities = gaussians.opacities[0][gaussians.mask[0]]
     else:
         gaussian_means = gaussians.means[0]
-        gaussian_covariances = gaussians.covariances[0]
+        # gaussian_covariances = gaussians.covariances[0]
         gaussian_scaling = gaussians.scales[0]
         gaussian_rotation = gaussians.rotations[0]
         gaussian_sh_coefficients = gaussians.harmonics[0]
@@ -191,7 +193,8 @@ def integrate(
         scale = 1 / view.znear
         extrinsics = extrinsics.clone()
         extrinsics[:3, 3] = extrinsics[:3, 3] * scale[None]
-        gaussian_covariances = gaussian_covariances * (scale[None, None] ** 2)
+        # gaussian_covariances = gaussian_covariances * (scale[None, None] ** 2)
+        gaussian_scaling = gaussian_scaling * scale[None, None]
         gaussian_means = gaussian_means * scale[None]
         near = near * scale
         far = far * scale
@@ -199,9 +202,9 @@ def integrate(
         camera_center = extrinsics[:3, 3]
         projection_matrix = get_projection_matrix(
             near, far, 
-            torch.Tensor([view.FoVx], device=near.device), 
-            torch.Tensor([view.FoVy], device=near.device)
-        )
+            torch.tensor([view.FoVx], device=near.device), 
+            torch.tensor([view.FoVy], device=near.device)
+        )[0]
         projection_matrix = rearrange(projection_matrix, "i j -> j i")
         view_matrix = rearrange(extrinsics.inverse(), "i j -> j i")
         full_projection_matrix = view_matrix @ projection_matrix

@@ -20,10 +20,18 @@ from src.model.types import Gaussians
 def get_tetra_points(
     xyz: Float[Tensor, "gaussians 3"],
     rotation: Float[Tensor, "gaussians 4"],
-    scale: Float[Tensor, "gaussians 3"]
+    scale: Float[Tensor, "gaussians 3"],
+    near: float,
+    scale_invariant: bool = True,
 ):
     M = trimesh.creation.box()
     M.vertices *= 2
+
+    # Make sure everything is in a range where numerical issues don't appear.
+    if scale_invariant:
+        _scale = 1 / near
+        scale = scale * _scale
+        xyz = xyz * _scale
     
     rots = build_rotation(rotation)
     # scale = self.get_scaling_with_3D_filter * 3. # TODO test
@@ -73,7 +81,7 @@ def evaluate_alpha(
                 view, 
                 gaussians, 
                 background, 
-                scale_invariant=False,
+                scale_invariant=True,
                 use_sh=True,
                 subpixel_offset=None,
                 kernel_size=kernel_size
@@ -111,7 +119,9 @@ def marching_tetrahedra_with_binary_search(
     points, points_scale = get_tetra_points(
         gaussians.means[0], 
         gaussians.rotations[0],
-        gaussians.scales[0]
+        gaussians.scales[0],
+        near=views[0].znear.item(),
+        scale_invariant=True
     )
 
     # load cell if exists

@@ -74,7 +74,7 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
             repeat(gaussians.rotations, "b g xyzw -> (b v) g xyzw", v=v),
             repeat(gaussians.harmonics, "b g c d -> (b v) g c d", v=v),
             repeat(gaussians.opacities, "b g -> (b v) g", v=v),
-            repeat(gaussians.mask, "b g -> (b v) g", v=v),
+            repeat(gaussians.mask, "b g -> (b v) g", v=v) if gaussians.mask is not None else None,
             scale_invariant=scale_invariant,
             use_sh=True,
             kernel_size=0.0,

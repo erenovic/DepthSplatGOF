@@ -43,13 +43,13 @@ class Camera(nn.Module):
             colmap_id: str, 
             extrinsics: Float[Tensor, "4 4"], 
             intrinsics: Float[Tensor, "3 3"], 
-            image: Float[Tensor, "3 256 256"],
+            image: Float[Tensor, "3 h w"],
             image_name: str, 
             uid: int, 
             near: Float[Tensor, "1"],
             far: Float[Tensor, "1"],
             data_device: torch.device,
-            gt_alpha_mask: Float[Tensor, "256 256"] | None = None,
+            gt_alpha_mask: Float[Tensor, "h w"] | None = None,
             trans=np.array([0.0, 0.0, 0.0]), 
             scale=1.0
         ):
@@ -155,3 +155,44 @@ def get_intermediate_cameras(cam_a: Camera, cam_b: Camera, num_frames: int = 150
         for index in range(num_frames)
     ]
     return cameras
+
+
+def patch_shim(cams: list[Camera], patch_size: int) -> list[Camera]:
+    new_cams = []
+
+    for cam in cams:
+        _, h, w = cam.original_image.shape
+
+        assert h % 2 == 0 and w % 2 == 0
+
+        h_new = (h // patch_size) * patch_size
+        row = (h - h_new) // 2
+        w_new = (w // patch_size) * patch_size
+        col = (w - w_new) // 2
+
+        # Center-crop the image.
+        new_original_image = cam.original_image[:, row : row + h_new, col : col + w_new]
+
+        # Adjust the intrinsics to account for the cropping.
+        new_intrinsics = cam.intrinsics.clone()
+        new_intrinsics[0, 0] *= w / w_new
+        new_intrinsics[1, 1] *= h / h_new
+
+        new_cams.append(
+            Camera(
+                colmap_id=cam.colmap_id,
+                image_name=cam.image_name,
+                uid=cam.uid,
+                near=cam.znear,
+                far=cam.zfar,
+                data_device=cam.data_device,
+                image=new_original_image,
+                extrinsics=cam.extrinsics,
+                intrinsics=new_intrinsics,
+                gt_alpha_mask=cam.gt_alpha_mask
+            )
+        )
+    
+    return new_cams
+
+

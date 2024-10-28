@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Literal, Optional, List
 
 import torch
-from einops import rearrange
+from einops import rearrange, repeat
 from jaxtyping import Float
 from torch import Tensor, nn
 
@@ -79,6 +79,8 @@ class EncoderDepthSplatCfg:
     # multi-view matching
     costvolume_nearest_n_views: Optional[int] = None
     multiview_trans_nearest_n_views: Optional[int] = None
+
+    num_gaussian_levels: Optional[int] = 1
 
 
 class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
@@ -189,7 +191,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         global_step: int,
         deterministic: bool = False,
         visualization_dump: Optional[dict] = None,
-        scene_names: Optional[list] = None,
+        scene_names: Optional[list] = None
     ):
         device = context["image"].device
         b, v, _, h, w = context["image"].shape
@@ -293,7 +295,6 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         out = torch.cat(concat, dim=1)
 
         gaussians = self.gaussian_head(out)  # [BV, C, H, W]
-
         gaussians = rearrange(gaussians, "(b v) c h w -> b v c h w", b=b, v=v)
 
         depths = rearrange(depth, "b v h w -> b v (h w) () ()")
@@ -424,7 +425,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             rearrange(
                 gaussians.opacities > self.min_opacity_for_pruning,
                 "b v r srf spp -> b (v r srf spp)",
-            )
+            ) if self.min_opacity_for_pruning > 0.0 else None
         )
 
         if self.cfg.return_depth:

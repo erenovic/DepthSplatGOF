@@ -39,7 +39,8 @@ class LossLpips(Loss[LossLpipsCfg, LossLpipsCfgWrapper]):
         batch: BatchedExample,
         gaussians: Gaussians,
         global_step: int,
-        valid_depth_mask: Tensor | None
+        valid_depth_mask: Tensor | None,
+        num_gaussians_level: int = 0,
     ) -> Float[Tensor, ""]:
         image = batch["target"]["image"]
 

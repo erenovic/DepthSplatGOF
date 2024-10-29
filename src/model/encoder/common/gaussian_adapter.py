@@ -16,8 +16,9 @@ class Gaussians:
     covariances: Float[Tensor, "*batch 3 3"]
     scales: Float[Tensor, "*batch 3"]
     rotations: Float[Tensor, "*batch 4"]
-    harmonics: Float[Tensor, "*batch 3 _"]
+    harmonics: Float[Tensor, "*batch 3 _"] | None
     opacities: Float[Tensor, " *batch"]
+    color_feats: Float[Tensor, "*batch f"] | None
 
 
 @dataclass
@@ -25,6 +26,7 @@ class GaussianAdapterCfg:
     gaussian_scale_min: float
     gaussian_scale_max: float
     sh_degree: int
+    d_color_feats: int
 
 
 class GaussianAdapter(nn.Module):
@@ -33,6 +35,8 @@ class GaussianAdapter(nn.Module):
     def __init__(self, cfg: GaussianAdapterCfg):
         super().__init__()
         self.cfg = cfg
+
+        self.d_color_feats = self.cfg.d_color_feats
 
         # Create a mask for the spherical harmonics coefficients. This ensures that at
         # initialization, the coefficients are biased towards having a large DC
@@ -58,7 +62,8 @@ class GaussianAdapter(nn.Module):
         point_cloud: Float[Tensor, "*#batch 3"] | None = None,
         input_images: Tensor | None = None,
     ) -> Gaussians:
-        scales, rotations, sh = raw_gaussians.split((3, 4, 3 * self.d_sh), dim=-1)
+        # scales, rotations, sh = raw_gaussians.split((3, 4, 3 * self.d_sh), dim=-1)
+        scales, rotations, color_feats = raw_gaussians.split((3, 4, self.d_color_feats), dim=-1)
 
         assert input_images is not None
 
@@ -67,15 +72,15 @@ class GaussianAdapter(nn.Module):
         # Normalize the quaternion features to yield a valid quaternion.
         rotations = rotations / (rotations.norm(dim=-1, keepdim=True) + eps)
 
-        # [2, 2, 65536, 1, 1, 3, 25]
-        sh = rearrange(sh, "... (xyz d_sh) -> ... xyz d_sh", xyz=3)
-        sh = sh.broadcast_to((*opacities.shape, 3, self.d_sh)) * self.sh_mask
+        # # [2, 2, 65536, 1, 1, 3, 25]
+        # sh = rearrange(sh, "... (xyz d_sh) -> ... xyz d_sh", xyz=3)
+        # sh = sh.broadcast_to((*opacities.shape, 3, self.d_sh)) * self.sh_mask
 
         if input_images is not None:
             # [B, V, H*W, 1, 1, 3]
             imgs = rearrange(input_images, "b v c h w -> b v (h w) () () c")
             # init sh with input images
-            sh[..., 0] = sh[..., 0] + RGB2SH(imgs)
+            # sh[..., 0] = sh[..., 0] + RGB2SH(imgs)
 
         c2w_rotations = extrinsics[..., :3, :3]
 
@@ -103,7 +108,9 @@ class GaussianAdapter(nn.Module):
         return Gaussians(
             means=means,
             covariances=w_covariances,
-            harmonics=rotate_sh(sh, c2w_rotations[..., None, :, :]),
+            # harmonics=rotate_sh(sh, c2w_rotations[..., None, :, :]),
+            harmonics=None,
+            color_feats=color_feats,
             opacities=opacities,
             scales=scales,
             rotations=w_rotations.broadcast_to((*scales.shape[:-1], 4)),
@@ -126,9 +133,13 @@ class GaussianAdapter(nn.Module):
     def d_sh(self) -> int:
         return (self.cfg.sh_degree + 1) ** 2
 
+    # @property
+    # def d_in(self) -> int:
+    #     return 7 + 3 * self.d_sh
+    
     @property
     def d_in(self) -> int:
-        return 7 + 3 * self.d_sh
+        return 7 + self.d_color_feats
 
 
 def RGB2SH(rgb):

@@ -6,7 +6,7 @@ opacity_mapping:
   warm_up: 1
   no_mapping: false
 
-min_opacity_for_pruning: -1.0
+min_opacity_for_pruning: 0.001
 
 num_depth_candidates: 128
 num_surfaces: 1
@@ -17,6 +17,7 @@ gaussian_adapter:
   gaussian_scale_min: 0.1
   gaussian_scale_max: 0.3
   sh_degree: 4
+  d_color_feats: 48
 
 d_feature: 128
 

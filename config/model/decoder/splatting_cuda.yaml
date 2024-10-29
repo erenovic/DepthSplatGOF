@@ -1,3 +1,4 @@
 name: splatting_cuda
 
 scale_invariant: true
+d_color_feats: 48

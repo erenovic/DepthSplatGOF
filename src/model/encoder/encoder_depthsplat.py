@@ -406,10 +406,11 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 gaussians.covariances,
                 "b v r srf spp i j -> b (v r srf spp) i j",
             ),
-            rearrange(
-                gaussians.harmonics,
-                "b v r srf spp c d_sh -> b (v r srf spp) c d_sh",
-            ),
+            # rearrange(
+            #     gaussians.harmonics,
+            #     "b v r srf spp c d_sh -> b (v r srf spp) c d_sh",
+            # ),
+            None,
             rearrange(
                 gaussians.opacities,
                 "b v r srf spp -> b (v r srf spp)",
@@ -425,7 +426,11 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             rearrange(
                 gaussians.opacities > self.min_opacity_for_pruning,
                 "b v r srf spp -> b (v r srf spp)",
-            ) if self.min_opacity_for_pruning > 0.0 else None
+            ) if self.min_opacity_for_pruning > 0.0 else None,
+            rearrange(
+                gaussians.color_feats,
+                "b v r srf spp c -> b (v r srf spp) c",
+            )
         )
 
         if self.cfg.return_depth:

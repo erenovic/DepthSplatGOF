@@ -32,9 +32,10 @@ def render(
     gaussian_covariances: Float[Tensor, "batch gaussian 3 3"] | None,
     gaussian_scaling: Float[Tensor, "batch gaussian 3"],
     gaussian_rotation: Float[Tensor, "batch gaussian 4"],
-    gaussian_sh_coefficients: Float[Tensor, "batch gaussian 3 d_sh"],
+    gaussian_sh_coefficients: Float[Tensor, "batch gaussian 3 d_sh"] | None,
     gaussian_opacities: Float[Tensor, "batch gaussian"],
     gaussian_mask: Bool[Tensor, "batch gaussian"] | None,
+    precomp_color: Float[Tensor, "batch gaussian 3"] | None,
     scale_invariant: bool,
     use_sh: bool = True,
     subpixel_offset: bool = None,
@@ -47,20 +48,10 @@ def render(
     """
     assert use_sh or gaussian_sh_coefficients.shape[-1] == 1
 
-    # Make sure everything is in a range where numerical issues don't appear.
-    if scale_invariant:
-        scale = 1 / near
-        extrinsics = extrinsics.clone()
-        extrinsics[..., :3, 3] = extrinsics[..., :3, 3] * scale[:, None]
-        # gaussian_covariances = gaussian_covariances * (scale[:, None, None, None] ** 2)
-        gaussian_scaling = gaussian_scaling * scale[:, None, None]
-        gaussian_means = gaussian_means * scale[:, None, None]
-        near = near * scale
-        far = far * scale
-
-    _, _, _, n = gaussian_sh_coefficients.shape
-    degree = isqrt(n) - 1
-    shs = rearrange(gaussian_sh_coefficients, "b g xyz n -> b g n xyz").contiguous()
+    # _, _, _, n = gaussian_sh_coefficients.shape
+    # degree = isqrt(n) - 1
+    degree=-1
+    # shs = rearrange(gaussian_sh_coefficients, "b g xyz n -> b g n xyz").contiguous()
 
     b, _, _ = extrinsics.shape
     h, w = image_shape
@@ -84,14 +75,14 @@ def render(
             # covariances = gaussian_covariances[i] * mask[..., None, None]
             scaling = gaussian_scaling[i] * mask[..., None]
             rotation = gaussian_rotation[i]
-            sh_coefficients = shs[i]
+            # sh_coefficients = shs[i]
             opacities = gaussian_opacities[i] * mask
         else:
             means = gaussian_means[i]
             # covariances = gaussian_covariances[i]
             scaling = gaussian_scaling[i]
             rotation = gaussian_rotation[i]
-            sh_coefficients = shs[i]
+            # sh_coefficients = shs[i]
             opacities = gaussian_opacities[i]
 
         # Set up a tensor for the gradients of the screen-space means.
@@ -132,11 +123,11 @@ def render(
         rendered_image, _ = rasterizer(
             means3D=means,
             means2D=mean_gradients,
-            shs=sh_coefficients,
+            shs=None,
             opacities=opacities[..., None],
             cov3D_precomp=None,
             view2gaussian_precomp=None,
-            colors_precomp=None,
+            colors_precomp=precomp_color[i],
             scales=scaling,
             rotations=rotation,
         )

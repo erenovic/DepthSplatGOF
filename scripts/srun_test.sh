@@ -48,26 +48,27 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-MODEL_DIR=outputs/2024-10-22/19-07-00
-OUTPUT_DIR=$MODEL_DIR/viewer
-ITERATION=0
+MODEL_DIR=outputs/2024-10-23/no_mask_depth_distortion
+ITERATION=20000
+N_CTXT_VIEWS=2
+OUTPUT_DIR=$MODEL_DIR/test/re10k/iter_$ITERATION/nctxt${N_CTXT_VIEWS}
 
 # evaluate on re10k
 CUDA_VISIBLE_DEVICES=0 python -m src.main +experiment=re10k \
     wandb.mode=disabled \
-    wandb.name=gof_depthsplat \
-    dataset.test_chunk_interval=1 \
+    mode=test \
+    dataset/view_sampler=evaluation \
+    dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
     model.encoder.upsample_factor=4 \
     model.encoder.lowest_feature_resolution=4 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
-    checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
-    mode=test \
-    dataset/view_sampler=evaluation \
+    checkpointing.pretrained_model=$MODEL_DIR/checkpoints/epoch_0-step_20000.ckpt \
     test.compute_scores=true \
-    wandb.mode=disabled \
     test.save_image=true \
+    test.save_depth=true \
+    test.save_depth_concat_img=true \
     test.save_gt_image=false \
-    output_dir=output/reproduce
+    output_dir=$OUTPUT_DIR
     # train.viewer=true
     # checkpointing.resume=true \

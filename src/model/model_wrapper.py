@@ -17,6 +17,7 @@ import os
 import time
 from tqdm import tqdm
 import torch.nn.functional as F
+import torch.nn as nn
 import math
 
 from ..dataset.data_module import get_data_shim
@@ -185,14 +186,19 @@ class ModelWrapper(LightningModule):
             target_near = torch.cat([batch["target"]["near"]] * num_depths, dim=0)
             target_far = torch.cat([batch["target"]["far"]] * num_depths, dim=0)
 
+            # context_images = batch["context"]["image"]
+            # color_input_images = color_input_images.repeat(len(depth_preds), 1, 1, 1, 1)
+
             output_all = self.decoder.forward(
                 gaussians,
+                batch["context"]["image"],
                 target_extrinsics,
                 target_intrinsics,
                 target_near,
                 target_far,
                 (h, w),
                 depth_mode=self.train_cfg.depth_mode,
+                num_depth=num_depths
             )
             # split
             batch_size = batch["target"]["extrinsics"].size(0)
@@ -247,12 +253,14 @@ class ModelWrapper(LightningModule):
         else:
             output = self.decoder.forward(
                 gaussians,
+                batch["context"]["image"],
                 batch["target"]["extrinsics"],
                 batch["target"]["intrinsics"],
                 batch["target"]["near"],
                 batch["target"]["far"],
                 (h, w),
                 depth_mode=self.train_cfg.depth_mode,
+                num_depth=1
             )
 
         target_gt = batch["target"]["image"]
@@ -483,12 +491,14 @@ class ModelWrapper(LightningModule):
 
                         curr_output = self.decoder.forward(
                             gaussians,
+                            batch["context"]["image"],
                             camera_poses[:, start:end],
                             render_intrinsics[:, start:end],
                             render_near[:, start:end],
                             render_far[:, start:end],
                             (h, w),
                             depth_mode=None,
+                            num_depth=1
                         )
 
                         if i == 0:
@@ -502,12 +512,14 @@ class ModelWrapper(LightningModule):
                 else:
                     output = self.decoder.forward(
                         gaussians,
+                        batch["context"]["image"],
                         camera_poses,
                         batch["target"]["intrinsics"],
                         batch["target"]["near"],
                         batch["target"]["far"],
                         (h, w),
                         depth_mode=None,
+                        num_depth=1
                     )
 
         # save depth
@@ -707,11 +719,13 @@ class ModelWrapper(LightningModule):
         if not self.train_cfg.forward_depth_only:
             output_softmax = self.decoder.forward(
                 gaussians_softmax,
+                batch["context"]["image"],
                 batch["target"]["extrinsics"],
                 batch["target"]["intrinsics"],
                 batch["target"]["near"],
                 batch["target"]["far"],
                 (h, w),
+                num_depth=1
             )
             rgb_softmax = output_softmax.color[0]
 
@@ -935,11 +949,13 @@ class ModelWrapper(LightningModule):
                 with self.benchmarker.time("decoder", num_calls=v):
                     output_probabilistic = self.decoder.forward(
                         gaussians_probabilistic,
+                        batch["context"]["image"],
                         batch["target"]["extrinsics"],
                         batch["target"]["intrinsics"],
                         batch["target"]["near"],
                         batch["target"]["far"],
                         (h, w),
+                        num_depth=1
                     )
                 rgbs = [output_probabilistic.color[0]]
                 tags = ["probabilistic"]
@@ -952,11 +968,13 @@ class ModelWrapper(LightningModule):
                     )
                     output_deterministic = self.decoder.forward(
                         gaussians_deterministic,
+                        batch["context"]["image"],
                         batch["target"]["extrinsics"],
                         batch["target"]["intrinsics"],
                         batch["target"]["near"],
                         batch["target"]["far"],
                         (h, w),
+                        num_depth=1
                     )
                     rgbs.append(output_deterministic.color[0])
                     tags.append("deterministic")
@@ -1125,7 +1143,11 @@ class ModelWrapper(LightningModule):
         near = repeat(batch["context"]["near"][:, 0], "b -> b v", v=num_frames)
         far = repeat(batch["context"]["far"][:, 0], "b -> b v", v=num_frames)
         output_prob = self.decoder.forward(
-            gaussians_prob, extrinsics, intrinsics, near, far, (h, w), "depth"
+            gaussians_prob, 
+            batch["context"]["image"], 
+            extrinsics, intrinsics, 
+            near, far, (h, w), "depth",
+            num_depth=1
         )
         images_prob = [
             vcat(rgb, depth)

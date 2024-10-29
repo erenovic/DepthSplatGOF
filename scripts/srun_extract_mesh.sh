@@ -48,31 +48,28 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-MODEL_DIR=outputs/2024-10-22/19-07-00
-OUTPUT_DIR=$MODEL_DIR/viewer
+MODEL_DIR=outputs/2024-10-29/10-38-45
 ITERATION=5000
+OUTPUT_DIR=$MODEL_DIR/mesh/re10k/iter_$ITERATION/nctxt${N_CTXT_VIEWS}
 
 # evaluate on re10k
 python -m src.extract_mesh +experiment=re10k \
     wandb.mode=disabled \
-    wandb.name=gof_depthsplat \
+    mode=test \
     dataset.name=camera_re10k \
     dataset.scene_ids=[] \
-    dataset.test_chunk_interval=1 \
-    model.encoder.upsample_factor=4 \
-    model.encoder.lowest_feature_resolution=4 \
+    dataset/view_sampler=evaluation \
+    model.encoder.upsample_factor=8 \
+    model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
-    mode=test \
-    dataset/view_sampler=evaluation \
-    test.compute_scores=true \
-    wandb.mode=disabled \
-    test.save_image=true \
-    test.save_gt_image=false \
-    output_dir=$OUTPUT_DIR \
     +model_dir=$MODEL_DIR \
     +iteration=$ITERATION \
     +filter_mesh=true +texture_mesh=true \
-    +n_binary_steps=8
+    +n_binary_steps=8 \
+    output_dir=$OUTPUT_DIR
     # train.viewer=true
     # checkpointing.resume=true \
+
+    # model.encoder.upsample_factor=8 \
+    # model.encoder.lowest_feature_resolution=8 \

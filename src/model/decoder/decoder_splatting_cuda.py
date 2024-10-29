@@ -113,7 +113,7 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
                 ),
                 dim=-1
             )
-        ) + dc_colors.reshape(-1, 3)   # (B*V*G, 3)
+        ) # + dc_colors.reshape(-1, 3)   # (B*V*G, 3)
 
         gaussian_color = rearrange(
             gaussian_color, 

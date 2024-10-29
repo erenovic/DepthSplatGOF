@@ -1194,7 +1194,8 @@ class ModelWrapper(LightningModule):
                     params.append(param)
                 else:
                     if ("regressor" in name) or ("upsampler" in name):
-                        params.append(param)
+                        # params.append(param)
+                        param.requires_grad = False
                     else:
                         param.requires_grad = False
 

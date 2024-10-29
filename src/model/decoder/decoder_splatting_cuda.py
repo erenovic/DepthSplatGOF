@@ -18,6 +18,7 @@ from .gof_render import render
 @dataclass
 class DecoderSplattingCUDACfg:
     name: Literal["splatting_cuda"]
+    scale_invariant: bool
 
 
 class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
@@ -44,7 +45,6 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
         far: Float[Tensor, "batch view"],
         image_shape: tuple[int, int],
         depth_mode: DepthRenderingMode | None = None,
-        scale_invariant: bool = True,
     ) -> DecoderOutput:
         b, v, _, _ = extrinsics.shape
         # color = render_cuda(
@@ -75,7 +75,7 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
             repeat(gaussians.harmonics, "b g c d -> (b v) g c d", v=v),
             repeat(gaussians.opacities, "b g -> (b v) g", v=v),
             repeat(gaussians.mask, "b g -> (b v) g", v=v) if gaussians.mask is not None else None,
-            scale_invariant=scale_invariant,
+            scale_invariant=self.cfg.scale_invariant,
             use_sh=True,
             kernel_size=0.0,
             subpixel_offset=None,

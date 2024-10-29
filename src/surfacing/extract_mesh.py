@@ -22,7 +22,7 @@ def get_tetra_points(
     rotation: Float[Tensor, "gaussians 4"],
     scale: Float[Tensor, "gaussians 3"],
     near: float,
-    scale_invariant: bool = True,
+    scale_invariant: bool,
 ):
     M = trimesh.creation.box()
     M.vertices *= 2
@@ -66,8 +66,9 @@ def evaluate_alpha(
     views: list[Camera], 
     gaussians: Gaussians, 
     background: Float[Tensor, "3"], 
+    scale_invariant: bool,
     kernel_size: float = 0.0, 
-    return_color: bool = False
+    return_color: bool = False,
 ):
     final_alpha = torch.ones((points.shape[0]), dtype=torch.float32, device="cuda")
     
@@ -81,7 +82,7 @@ def evaluate_alpha(
                 view, 
                 gaussians, 
                 background, 
-                scale_invariant=True,
+                scale_invariant=scale_invariant,
                 use_sh=True,
                 subpixel_offset=None,
                 kernel_size=kernel_size
@@ -108,6 +109,7 @@ def marching_tetrahedra_with_binary_search(
     views: list[Camera], 
     gaussians: Gaussians, 
     background: Float[Tensor, "3"],
+    scale_invariant: bool,
     kernel_size: float = 0.0, 
     filter_mesh: bool = False, 
     texture_mesh: bool = False,
@@ -121,7 +123,7 @@ def marching_tetrahedra_with_binary_search(
         gaussians.rotations[0],
         gaussians.scales[0],
         near=views[0].znear.item(),
-        scale_invariant=True
+        scale_invariant=scale_invariant
     )
 
     # load cell if exists
@@ -136,7 +138,7 @@ def marching_tetrahedra_with_binary_search(
         torch.save(cells, os.path.join(render_path, "cells.pt"))
     
     # evaluate alpha
-    alpha = evaluate_alpha(points, views, gaussians, background, kernel_size)
+    alpha = evaluate_alpha(points, views, gaussians, background, scale_invariant, kernel_size)
 
     vertices = points.cuda()[None]
     tets = cells.cuda().long()
@@ -171,7 +173,7 @@ def marching_tetrahedra_with_binary_search(
         print("binary search in step {}".format(step))
         mid_points = (left_points + right_points) / 2
 
-        alpha = evaluate_alpha(mid_points, views, gaussians, background, kernel_size)
+        alpha = evaluate_alpha(mid_points, views, gaussians, background, scale_invariant, kernel_size)
         mid_sdf = alpha_to_sdf(alpha).squeeze().unsqueeze(-1)
         
         ind_low = ((mid_sdf < 0) & (left_sdf < 0)) | ((mid_sdf > 0) & (left_sdf > 0))
@@ -186,7 +188,7 @@ def marching_tetrahedra_with_binary_search(
             continue
         
         if texture_mesh:
-            _, color = evaluate_alpha(points, views, gaussians, background, kernel_size, return_color=True)
+            _, color = evaluate_alpha(points, views, gaussians, background, scale_invariant, kernel_size, return_color=True)
             vertex_colors=(color.cpu().numpy() * 255).astype(np.uint8)
         else:
             vertex_colors=None

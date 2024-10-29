@@ -81,7 +81,6 @@ def render_depth_and_normal(decoder: DecoderSplattingCUDA, gaussians: Gaussians,
         intrinsics=intrinsics,
         near=nears, far=fars,
         image_shape=(h, w),
-        scale_invariant=True,
         depth_mode=None
     )
     return decoder_output
@@ -276,6 +275,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             gaussians=gaussians,
             background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
             kernel_size=0.0,
+            scale_invariant=decoder.cfg.scale_invariant,
             filter_mesh=cfg_dict['filter_mesh'],
             texture_mesh=cfg_dict['texture_mesh'],
             n_binary_steps=cfg_dict['n_binary_steps']
@@ -283,7 +283,10 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
 
         print(cyan(f"Extracted mesh for {scene} to {save_dir}. Quitting successfully..."))
 
-        breakpoint()
+        # Empty cache at the end of each scene reconstruction
+        torch.cuda.empty_cache()
+        
+        # breakpoint()
 
     
 if __name__ == "__main__":

@@ -129,6 +129,7 @@ class LossDepthNormalConsistency(
         batch: BatchedExample,
         gaussians: Gaussians,
         global_step: int,
+        scale_invariant: bool,
         valid_depth_mask: Tensor | None
     ) -> Float[Tensor, ""]:
         
@@ -151,7 +152,7 @@ class LossDepthNormalConsistency(
             rearrange(batch['target']['intrinsics'], "b v i j -> (b v) i j"),
             rearrange(batch['target']['near'], "b v -> (b v)"),
             rearrange(batch['target']['far'], "b v -> (b v)"),
-            scale_invariant=True
+            scale_invariant=scale_invariant
         )
         depth_normal = depth_normal.permute(0, 3, 1, 2)
 

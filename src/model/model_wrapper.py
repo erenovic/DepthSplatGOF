@@ -349,6 +349,15 @@ class ModelWrapper(LightningModule):
                             clamp_large_error=self.train_cfg.train_ignore_large_loss,
                             valid_depth_mask=valid_depth_mask,
                         )
+                    elif loss_fn.name == "depth_normal_consistency":
+                        loss = loss_fn.forward(
+                            output_intermediate,
+                            batch,
+                            gaussians,
+                            self.global_step,
+                            scale_invariant=self.decoder.cfg.scale_invariant,
+                            valid_depth_mask=valid_depth_mask,
+                        )
                     else:
                         loss = loss_fn.forward(
                             output_intermediate,
@@ -763,7 +772,7 @@ class ModelWrapper(LightningModule):
                 rearrange(batch['target']['intrinsics'], "b v i j -> (b v) i j"),
                 rearrange(batch['target']['near'], "b v -> (b v)"),
                 rearrange(batch['target']['far'], "b v -> (b v)"),
-                scale_invariant=True
+                scale_invariant=self.decoder.cfg.scale_invariant
             )
             depth_normal = (depth_normal + 1.) / 2.
 
@@ -787,7 +796,7 @@ class ModelWrapper(LightningModule):
                 )
                 self.logger.experiment.log(
                     {
-                        f"val/opacity_{tag}": wandb.Histogram(opacities)
+                        f"val/opacity_{tag}": wandb.Histogram(opacities, num_bins=100)
                     }
                 )
 

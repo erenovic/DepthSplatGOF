@@ -1,5 +1,4 @@
 import torch
-from colorama import Fore
 import hydra
 from omegaconf import DictConfig
 from jaxtyping import install_import_hook
@@ -21,16 +20,15 @@ with install_import_hook(
     ("beartype", "beartype"),
 ):
     from src.config import load_typed_root_config
+    from src.logging import cyan
     from src.global_cfg import set_cfg
     
     from src.dataset.camera import Camera, patch_shim
-    from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
     from src.model.decoder.decoder import DecoderOutput
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
-    from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
+    from src.gof_binding.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.model.types import Gaussians
-    from src.model.encoder import get_encoder
-    from src.model.decoder import get_decoder
+    from src.gof_binding.load_save_utils import load_model
     from src.dataset import get_dataset
     from src.visualization.layout import hcat, vcat, add_border
     from src.visualization.annotation import add_label
@@ -38,34 +36,6 @@ with install_import_hook(
     from src.visualization.vis_entropy import entropy_map
     from src.visualization.vis_depth import depth_map, viz_depth_tensor
 
-
-def cyan(text: str) -> str:
-    return f"{Fore.CYAN}{text}{Fore.RESET}"
-
-
-def get_gaussians(encoder: EncoderDepthSplat, cameras: list[Camera], step: int = 0) -> Gaussians:
-
-    scene_names = [camera.image_name for camera in cameras]
-    extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)
-    intrinsics = torch.stack([camera.intrinsics for camera in cameras]).unsqueeze(0)
-    nears = torch.stack([camera.znear for camera in cameras]).transpose(0, 1)
-    fars = torch.stack([camera.zfar for camera in cameras]).transpose(0, 1)
-    images = torch.stack([camera.original_image for camera in cameras]).unsqueeze(0)
-    
-    context_dict = {
-        "extrinsics": extrinsics,
-        "intrinsics": intrinsics,
-        "near": nears,
-        "far": fars,
-        "image": images,
-    }
-   
-    visualization_dump = {}
-    gaussians = encoder.forward(
-        context_dict, step, deterministic=False, scene_names=scene_names,
-        visualization_dump=visualization_dump
-    )
-    return gaussians, visualization_dump
 
 def render_depth_and_normal(decoder: DecoderSplattingCUDA, gaussians: Gaussians, cameras: list[Camera]) -> DecoderOutput:
     extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)
@@ -85,6 +55,7 @@ def render_depth_and_normal(decoder: DecoderSplattingCUDA, gaussians: Gaussians,
     )
     return decoder_output
 
+
 @torch.no_grad()
 @hydra.main(
     version_base=None,
@@ -95,35 +66,10 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
     cfg = load_typed_root_config(cfg_dict)
     set_cfg(cfg_dict)
 
-    # if cfg_dict['dataset'].name == "re10k":
-    #     cameras = get_re10k_cameras(cfg_dict)
-    # elif cfg_dict['dataset'].name == "scannet":
-    #     cameras = get_scannet_cameras(cfg_dict)
-
     ####### Load the model ######################
-    model_dir = Path(cfg_dict['model_dir'])
-
-    encoder, _ = get_encoder(cfg.model.encoder)
-    encoder = encoder.cuda().eval()
-    decoder = get_decoder(cfg.model.decoder, cfg.dataset)
-    decoder = decoder.cuda().eval()
-
-    # Get the checkpoint which has value *_{args.iteration}.ckpt
-    if cfg_dict['iteration'] == 0:
-        checkpoint_path = "pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth"
-    else:
-        checkpoint_path = model_dir / "checkpoints"
-        checkpoint_path = next(checkpoint_path.glob(f"*_{cfg_dict['iteration']}.ckpt"))
-
-    # Load the encoder weights and remove the prefix "encoder." from the keys.
-    checkpoint = torch.load(checkpoint_path, map_location="cuda")
-    encoder_weights = {k.replace("encoder.", ""): v for k, v in checkpoint["state_dict"].items() if k.startswith("encoder.")}
-    decoder_weights = {k.replace("decoder.", ""): v for k, v in checkpoint["state_dict"].items() if k.startswith("decoder.")}
-
-    enc_load_result = encoder.load_state_dict(encoder_weights, strict=False)
-    dec_load_result = decoder.load_state_dict(decoder_weights, strict=False)
-
-    print(cyan(f"Loaded weigths from {checkpoint_path}. Result: {enc_load_result}, {dec_load_result}"))
+    loaded_model = load_model(cfg_dict, cfg, load_decoder=True)
+    encoder = loaded_model["encoder"]
+    decoder = loaded_model["decoder"]
 
     ####### Get the dataset #####################
     dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
@@ -145,7 +91,9 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         makedirs(save_dir, exist_ok=True)
 
         ####### Get the gaussians ###################
-        gaussians, visualization_dump = get_gaussians(encoder=encoder, cameras=ctxt_cameras)
+        gaussians, visualization_dump = encoder.get_gaussians_from_camera(
+            encoder=encoder, cameras=ctxt_cameras
+        )
 
         num_gaussians = (
             gaussians.mask.sum().item()
@@ -230,44 +178,6 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         normal_images = hcat(*normal_images)
         Image.fromarray(prep_image(normal_images)).save(save_dir / "normal.png")
 
-        # #######################################################################################
-        # makedirs(save_dir / "debug", exist_ok=True)
-        # from src.model.decoder.gof_render import render 
-        # for camera in mesh_cameras:
-        #     print("Debugging purposes, visualize which cameras are used")
-
-        #     extrinsics = camera.extrinsics.unsqueeze(0)
-        #     intrinsics = camera.intrinsics.unsqueeze(0)
-        #     nears = camera.znear
-        #     fars = camera.zfar
-        #     image_shape = (camera.image_height, camera.image_width)
-        #     background_color = torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device).unsqueeze(0)
-
-        #     outputs = render(
-        #         extrinsics=extrinsics,
-        #         intrinsics=intrinsics,
-        #         near=nears,
-        #         far=fars,
-        #         image_shape=image_shape,
-        #         background_color=background_color,
-        #         gaussian_means=gaussians.means,
-        #         gaussian_covariances=gaussians.covariances,
-        #         gaussian_scaling=gaussians.scales,
-        #         gaussian_rotation=gaussians.rotations,
-        #         gaussian_sh_coefficients=gaussians.harmonics,
-        #         gaussian_opacities=gaussians.opacities,
-        #         scale_invariant=False,
-        #         use_sh=True,
-        #         kernel_size=0.0
-        #     )
-        #     color = outputs[0, :3]
-
-        #     print(color.shape)
-
-        #     Image.fromarray(prep_image(color)).save(save_dir / "debug" / f"color_debug_{camera.uid}.png")
-
-        # #####################################################################################################
-
         ####### Extract the mesh ####################
         marching_tetrahedra_with_binary_search(
             render_path=save_dir,
@@ -290,18 +200,6 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
 
     
 if __name__ == "__main__":
-    # # Set up command line argument parser
-    # parser = ArgumentParser(description="Testing script parameters")
-    # parser.add_argument("--iteration", default=30000, type=int)
-    # parser.add_argument("--scene_id", type=str, default="93b36a54151e085e")
-    # parser.add_argument("--data_dir", type=str, default="datasets/re10k/test")
-    # parser.add_argument("--model_dir", type=str)
-    # parser.add_argument("--quiet", action="store_true")
-    # parser.add_argument("--filter_mesh", action="store_true")
-    # parser.add_argument("--texture_mesh", action="store_true")
-
-    # args = parser.parse_args()
-
     warnings.filterwarnings("ignore")
     torch.set_float32_matmul_precision('high')
 

@@ -16,10 +16,8 @@ with install_import_hook(
 ):
     from src.config import load_typed_root_config
     from src.global_cfg import set_cfg
-    
     from src.dataset.camera import Camera
     from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
-    from src.model.decoder.decoder import DecoderOutput
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
     from src.model.types import Gaussians
     from src.model.encoder import get_encoder
@@ -74,9 +72,9 @@ def view_scene(cfg_dict: DictConfig):
     model_dir = Path(cfg_dict['model_dir'])
 
     encoder, _ = get_encoder(cfg.model.encoder)
-    encoder = encoder.cuda().eval()
+    encoder: EncoderDepthSplat = encoder.cuda().eval()
     decoder = get_decoder(cfg.model.decoder, cfg.dataset)
-    decoder = decoder.cuda().eval()
+    decoder: DecoderSplattingCUDA = decoder.cuda().eval()
 
     # Get the checkpoint which has value *_{args.iteration}.ckpt
     if cfg_dict['iteration'] == 0:
@@ -109,44 +107,13 @@ def view_scene(cfg_dict: DictConfig):
         background_color=(0.0, 0.0, 0.0),
         sh_degree=encoder.gaussian_adapter.cfg.sh_degree,
         save_dir=viewer_save_dir,
+        scale_invariant=decoder.cfg.scale_invariant,
         image_format="jpeg",
-        add_stop_continue_button=True
+        add_stop_continue_button=True,
     )
+    viser_viewer.init_models(encoder, decoder)
     viser_viewer.start()
-
-    for (ctxt_cameras, tgt_cameras, mesh_cameras) in dataset:
-        scene = ctxt_cameras[0].image_name.split("_")[0]
-
-        ####### Get the gaussians ###################
-        gaussians = get_gaussians(encoder=encoder, cameras=ctxt_cameras)
-
-        num_gaussians = (
-            gaussians.mask.sum().item()
-            if gaussians.mask is not None
-            else gaussians.means.shape[1]
-        )
-        print("Active number of Gaussians:", num_gaussians)
-
-        extrinsics = [camera.extrinsics for camera in tgt_cameras]
-        intrinsics = [camera.intrinsics for camera in tgt_cameras]
-        nears = [camera.znear for camera in tgt_cameras]
-        fars = [camera.zfar for camera in tgt_cameras]
-
-        h = tgt_cameras[0].image_height
-        w = tgt_cameras[0].image_width
-
-        extrinsics = torch.stack(extrinsics).unsqueeze(0)
-        intrinsics = torch.stack(intrinsics).unsqueeze(0)
-        nears = torch.stack(nears).transpose(0, 1)
-        fars = torch.stack(fars).transpose(0, 1)
-
-        viser_viewer._get_training_gaussians(
-            gaussians, 
-            extrinsics, 
-            intrinsics, 
-            nears, fars,
-            (h, w)
-        )
+    viser_viewer.iterate_for_test(dataset)
 
     
 if __name__ == "__main__":

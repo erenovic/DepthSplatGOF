@@ -6,6 +6,7 @@ from einops import rearrange, repeat
 from jaxtyping import Float
 from torch import Tensor, nn
 
+from ...dataset.camera import Camera
 from ...dataset.shims.patch_shim import apply_patch_shim
 from ...dataset.types import BatchedExample, DataShim
 from ...geometry.projection import sample_image_grid
@@ -457,3 +458,23 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
     @property
     def sampler(self):
         return None
+    
+    def get_gaussians_from_camera(self, cameras: list[Camera]) -> Gaussians:
+        scene_names = [camera.image_name for camera in cameras]
+        extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)
+        intrinsics = torch.stack([camera.intrinsics for camera in cameras]).unsqueeze(0)
+        nears = torch.stack([camera.znear for camera in cameras]).transpose(0, 1)
+        fars = torch.stack([camera.zfar for camera in cameras]).transpose(0, 1)
+        images = torch.stack([camera.original_image for camera in cameras]).unsqueeze(0)
+
+        context_dict = {
+            "extrinsics": extrinsics,
+            "intrinsics": intrinsics,
+            "near": nears,
+            "far": fars,
+            "image": images,
+        }
+        gaussians = self.forward(
+            context_dict, global_step=0, deterministic=False, scene_names=scene_names
+        )
+        return gaussians

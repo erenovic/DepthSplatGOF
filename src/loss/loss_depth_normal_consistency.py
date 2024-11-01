@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import torch
 from einops import rearrange, repeat
 from jaxtyping import Float
+from typing import Tuple
 from torch import Tensor
 
 from ..dataset.types import BatchedExample
@@ -100,7 +101,7 @@ class LossDepthNormalConsistency(
         near: Float[Tensor, "batch"],
         far: Float[Tensor, "batch"],
         scale_invariant: bool
-    ):
+    ) -> Tuple[Tensor, Tensor]:
         """
             view: view camera
             depth: depthmap 

@@ -161,5 +161,5 @@ class LossDepthNormalConsistency(
         normal2 = torch.bmm(c2w[:, :3, :3], predicted_normal.reshape(b*v, 3, -1))
         render_normal_world = normal2.reshape(b*v, 3, *predicted_normal.shape[2:])
         
-        normal_error = 1 - (render_normal_world * depth_normal.detach()).sum(dim=1)
+        normal_error = 1 - (render_normal_world * depth_normal).sum(dim=1)
         return weight * normal_error.mean()

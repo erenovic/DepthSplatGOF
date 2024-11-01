@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Literal, Optional, List
+from typing import Literal, Optional, List, Dict, Tuple
 
 import torch
 from einops import rearrange, repeat
@@ -459,7 +459,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
     def sampler(self):
         return None
     
-    def get_gaussians_from_camera(self, cameras: list[Camera]) -> Gaussians:
+    def get_gaussians_from_camera(self, cameras: list[Camera]) -> Tuple[Gaussians, Dict]:
         scene_names = [camera.image_name for camera in cameras]
         extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)
         intrinsics = torch.stack([camera.intrinsics for camera in cameras]).unsqueeze(0)
@@ -474,7 +474,9 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             "far": fars,
             "image": images,
         }
+
+        visualization_dump = {}
         gaussians = self.forward(
             context_dict, global_step=0, deterministic=False, scene_names=scene_names
         )
-        return gaussians
+        return gaussians, visualization_dump

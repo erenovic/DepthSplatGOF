@@ -12,7 +12,7 @@ from src.dataset.camera import Camera
 from tetranerf.utils.extension import cpp
 from src.gof_binding.surfacing.utils.tetmesh import marching_tetrahedra
 from src.model.decoder.gof_render import integrate
-from src.gof_binding.surfacing.utils.general_utils import build_rotation
+from src.gof_binding.utils.general_utils import build_rotation
 from src.model.types import Gaussians
 
 

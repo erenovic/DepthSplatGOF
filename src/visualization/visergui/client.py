@@ -108,12 +108,14 @@ class ClientThread(threading.Thread):
             valid_range = (self.viewer.box_x.value, self.viewer.box_y.value, self.viewer.box_z.value)
         return self.viewer.viewer_renderer.get_outputs(
             camera,
+            scale_invariant=self.viewer.scale_invariant,
             valid_range=valid_range,
             split=self.viewer.enable_split.value,
             slider=self.viewer.mode_slider.value,
             show_ptc=self.viewer.enable_ptc.value and (self.viewer.surfel_mode.value == 'ptc'),
             show_disk=self.viewer.enable_ptc.value and (self.viewer.surfel_mode.value == 'disk'),
             point_size=self.viewer.point_size.value,
+            opacity_prune=self.viewer.opacity_prune_slider.value,
             active_sh_degree=self.viewer.active_sh_degree_slider.value if hasattr(self.viewer, 'active_sh_degree_slider') else 0, 
             scaling_modifier=self.viewer.scale_slider.value, 
             sparsity=self.viewer.sparsity_slider.value, 

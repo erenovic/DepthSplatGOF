@@ -39,6 +39,7 @@ def render(
     use_sh: bool = True,
     subpixel_offset: bool = None,
     kernel_size: float = 0.0,
+    return_stats: bool = False,
 ):
     """
     Render the scene. 
@@ -129,7 +130,7 @@ def render(
         # scales = pc.get_scaling_with_3D_filter
 
         # Rasterize visible Gaussians to image, obtain their radii (on screen). 
-        rendered_image, _ = rasterizer(
+        rendered_image, radii = rasterizer(
             means3D=means,
             means2D=mean_gradients,
             shs=sh_coefficients,
@@ -145,6 +146,15 @@ def render(
 
     # Those Gaussians that were frustum culled or had a radius of 0 were not visible.
     # They will be excluded from value updates used in the splitting criteria.
+
+    if return_stats:
+        return {
+            "render": torch.stack(all_renderings),
+            "viewspace_points": mean_gradients.unsqueeze(0),
+            "visibility_filter": radii > 0,
+            "radii": radii
+        }
+    
     return torch.stack(all_renderings)
 
 

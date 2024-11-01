@@ -16,41 +16,13 @@ with install_import_hook(
 ):
     from src.config import load_typed_root_config
     from src.global_cfg import set_cfg
-    from src.dataset.camera import Camera
     from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
-    from src.model.types import Gaussians
     from src.model.encoder import get_encoder
     from src.model.decoder import get_decoder
     from src.dataset import get_dataset
     from src.visualization.visergui.gui import ViserViewer
-
-
-def cyan(text: str) -> str:
-    return f"{Fore.CYAN}{text}{Fore.RESET}"
-
-
-def get_gaussians(encoder: EncoderDepthSplat, cameras: list[Camera], step: int = 0) -> Gaussians:
-
-    scene_names = [camera.image_name for camera in cameras]
-    extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)
-    intrinsics = torch.stack([camera.intrinsics for camera in cameras]).unsqueeze(0)
-    nears = torch.stack([camera.znear for camera in cameras]).transpose(0, 1)
-    fars = torch.stack([camera.zfar for camera in cameras]).transpose(0, 1)
-    images = torch.stack([camera.original_image for camera in cameras]).unsqueeze(0)
-
-    context_dict = {
-        "extrinsics": extrinsics,
-        "intrinsics": intrinsics,
-        "near": nears,
-        "far": fars,
-        "image": images,
-    }
-
-    gaussians = encoder.forward(
-        context_dict, step, deterministic=False, scene_names=scene_names
-    )
-    return gaussians
+    from src.logging import cyan
 
 
 @torch.no_grad()

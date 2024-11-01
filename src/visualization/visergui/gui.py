@@ -18,7 +18,10 @@ from src.visualization.visergui.client import ClientThread
 from src.visualization.visergui.panels.render_panel import RenderPanel
 from src.visualization.visergui.panels.transform_panel import TransformPanel
 from src.visualization.visergui.panels.mesh_panel import MeshPanel
-from src.dataset.camera import Camera
+from src.dataset.camera import Camera, patch_shim
+from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
+from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
+from torch.utils.data import IterableDataset
 
 
 class ViserViewer:
@@ -28,15 +31,17 @@ class ViserViewer:
         background_color: tuple[float, float, float], 
         sh_degree: int,
         save_dir: Path,
+        scale_invariant: bool,
         image_format: Literal["jpeg", "png"] = "jpeg",
         crop_box_size: float = 16.0,
-        add_stop_continue_button: bool = False,
+        add_stop_continue_button: bool = False
     ):
         self.render_type_name = {
             "RGB": 'render', 
             "Alpha": 'rend_alpha', 
             "Normal": 'rend_normal', 
             "Depth": 'rend_depth',
+            "Opacity": 'rend_opacity',
             # "Depth": 'surf_depth',
             "Depth-Distort": 'rend_dist',
             # "Depth-to-Normal": 'surf_normal',
@@ -77,12 +82,18 @@ class ViserViewer:
         self.default_fov: float = 60.
         self.edge_cams: list[Camera] | None = None
 
+        self.scale_invariant = scale_invariant
+
         # Initialize the Viewer Renderer
         self.viewer_renderer = ViewerRenderer(
             torch.tensor(background_color).to(self.device),
             sh_degree=sh_degree,
             device=self.device,
         )
+
+    def init_models(self, encoder: EncoderDepthSplat, decoder: DecoderSplattingCUDA):
+        self.encoder = encoder
+        self.decoder = decoder
 
     def start(self):
         # Initialize the server here, in the same thread
@@ -208,6 +219,13 @@ class ViserViewer:
                     step=1,
                     initial_value=1,
                 )
+                self.opacity_prune_slider = self.server.gui.add_slider(
+                    "Opacity Prune",
+                    min=-0.1,
+                    max=0.99,
+                    step=0.01,
+                    initial_value=-0.1
+                )
                 
                 if self.viewer_renderer.gaussians.max_sh_degree > 0:
                     self.active_sh_degree_slider = self.server.gui.add_slider(
@@ -259,6 +277,7 @@ class ViserViewer:
             @self.enable_ptc.on_update
             @self.surfel_mode.on_click
             @self.point_size.on_update
+            @self.opacity_prune_slider.on_update
             @self.enable_crop.on_update
             @self.box_x.on_update 
             @self.box_y.on_update 
@@ -371,6 +390,100 @@ class ViserViewer:
                 # ignore errors
                 pass
 
+    def _set_cameras(self, tgt_cameras: list[Camera]):
+        extrinsics = [camera.extrinsics for camera in tgt_cameras]
+        intrinsics = [camera.intrinsics for camera in tgt_cameras]
+        nears = [camera.znear for camera in tgt_cameras]
+        fars = [camera.zfar for camera in tgt_cameras]
+
+        h = tgt_cameras[0].image_height
+        w = tgt_cameras[0].image_width
+
+        extrinsics = torch.stack(extrinsics).unsqueeze(0)
+        intrinsics = torch.stack(intrinsics).unsqueeze(0)
+        nears = torch.stack(nears).transpose(0, 1)
+        fars = torch.stack(fars).transpose(0, 1)
+
+        fov_x, fov_y = get_fov(intrinsics[0, 0:1]).unbind(dim=-1)
+        fov = ((fov_x + fov_y) / 2)[0].item()
+        # aspect = float(image_shape[1]) / image_shape[0]
+
+        cam_a = Camera(
+            colmap_id="0000",
+            image_name="cam_a",
+            uid=0,
+            near=nears[0, 0:1],
+            far=fars[0, 0:1],
+            data_device=self.device,
+            image=torch.zeros((3, h, w), device=self.device),   # Not required
+            extrinsics=extrinsics[0, 0],
+            intrinsics=intrinsics[0, 0],
+            gt_alpha_mask=None
+        )
+        cam_b = Camera(
+            colmap_id="0001",
+            image_name="cam_b",
+            uid=1,
+            near=nears[0, -1:],
+            far=fars[0, -1:],
+            data_device=self.device,
+            image=torch.zeros((3, h, w), device=self.device),   # Not required
+            extrinsics=extrinsics[0, -1],
+            intrinsics=intrinsics[0, -1],
+            gt_alpha_mask=None
+        )
+
+        c2w_cam_a = cam_a.extrinsics
+
+        # Rotate the camera 180 degrees
+        c2w_cam_a[:3, 1:3] *= -1
+        R = vtf.SO3.from_matrix(c2w_cam_a[:3, :3].cpu().numpy())
+        R = R @ vtf.SO3.from_x_radians(np.pi)
+        campos = c2w_cam_a[:3, 3].cpu().numpy()
+        
+        self.default_campos = campos
+        self.default_wxyz = R.wxyz
+        self.default_fov = fov
+
+        self.edge_cams = [cam_a, cam_b]
+
+    @torch.no_grad()
+    def iterate_for_test(self, dataset: IterableDataset):
+        with self.lock:
+            for (ctxt_cameras, tgt_cameras, mesh_cameras) in dataset:
+                scene = ctxt_cameras[0].image_name.split("_")[0]
+
+                ctxt_cameras = patch_shim(
+                    ctxt_cameras, self.encoder.cfg.shim_patch_size * self.encoder.cfg.downscale_factor)
+                tgt_cameras = patch_shim(
+                    tgt_cameras, self.encoder.cfg.shim_patch_size * self.encoder.cfg.downscale_factor)
+                mesh_cameras = patch_shim(
+                    mesh_cameras, self.encoder.cfg.shim_patch_size * self.encoder.cfg.downscale_factor)
+                
+                ####### Get the gaussians ###################
+                gaussians = self.encoder.get_gaussians_from_camera(cameras=ctxt_cameras)
+                self.viewer_renderer.gaussians.transfer_gaussians(gaussians)
+
+                self._set_cameras(tgt_cameras)
+
+                num_gaussians = (
+                    gaussians.mask.sum().item()
+                    if gaussians.mask is not None
+                    else gaussians.means.shape[1]
+                )
+                print("Active number of Gaussians:", num_gaussians)
+
+                while True:
+                    if not self.add_stop_continue_button:
+                        break
+                    if self.stop_continue_button_clicked:
+                        break
+
+                    time.sleep(1)
+
+                if self.add_stop_continue_button:
+                    self.stop_continue_button_clicked = False
+
     @torch.no_grad()
     def _get_training_gaussians(
         self, 
@@ -431,7 +544,11 @@ class ViserViewer:
 
             self.edge_cams = [cam_a, cam_b]
 
-            print("--->", gaussians.mask.sum().item(), "points in the scene")
+            print(
+                "--->", 
+                gaussians.mask.sum().item() if gaussians.mask is not None else gaussians.means.shape[1], 
+                "points in the scene"
+            )
 
             # Create an infinite loop and break it when the stop_continue_button is clicked
             # or it does not exist (self.stop_continue_button = False)

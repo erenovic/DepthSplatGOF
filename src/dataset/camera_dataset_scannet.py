@@ -1,0 +1,272 @@
+from dataclasses import dataclass
+from typing import Literal
+from pathlib import Path
+import re
+import math
+import torch
+import cv2
+import numpy as np
+from torch.utils.data import IterableDataset
+import torchvision.transforms as tf
+from einops import repeat
+from jaxtyping import Float
+from torch import Tensor
+
+from .dataset import DatasetCfgCommon
+from .types import Stage
+from .view_sampler import ViewSampler
+from .camera import Camera
+from .shims.crop_shim import rescale_and_crop
+
+
+@dataclass
+class CameraDatasetScannetCfg(DatasetCfgCommon):
+    name: Literal["camera_scannet"]
+    roots: list[Path]
+    baseline_epsilon: float
+    max_fov: float
+    make_baseline_1: bool
+    augment: bool
+    test_len: int
+    test_chunk_interval: int
+    # test_times_per_scene: int
+    scene_ids: list[str]
+    skip_bad_shape: bool = True
+    near: float = -1.0
+    far: float = -1.0
+    baseline_scale_bounds: bool = True
+    shuffle_val: bool = True
+    train_times_per_scene: int = 1
+    highres: bool = False
+    use_index_to_load_chunk: bool = False
+
+
+class CameraDatasetScannet(IterableDataset):
+    cfg: CameraDatasetScannetCfg
+    stage: Stage
+    view_sample: ViewSampler
+
+    to_tensor: tf.ToTensor
+    scenes: list[Path]
+    near: float = 0.1
+    far: float = 1000.0
+
+    def __init__(
+        self,
+        cfg: CameraDatasetScannetCfg,
+        stage: Stage,
+        view_sampler: ViewSampler
+    ) -> None:
+        super().__init__()
+        self.cfg = cfg
+        self.stage = stage
+        self.view_sampler = view_sampler
+        self.to_tensor = tf.ToTensor()
+
+        self.scene_ids = cfg.scene_ids
+
+        assert stage == "test", "Currently only testing is supported for mesh datasets"
+
+        if cfg.near != -1:
+            self.near = cfg.near
+        if cfg.far != -1:
+            self.far = cfg.far
+
+        # Collect chunks.
+        self.scenes = []
+        for root in cfg.roots:
+            root = root / "scans_test"
+            root_scenes = sorted([path for path in root.iterdir()])
+            self.scenes.extend(root_scenes)
+
+        if len(cfg.scene_ids) == 0:
+            self.scene_ids = list(self.view_sampler.index.keys())
+        else:
+            self.scene_ids = cfg.scene_ids
+
+    def __iter__(self):
+
+        # When testing, the data loaders alternate chunks.
+        worker_info = torch.utils.data.get_worker_info()
+        if self.stage == "test" and worker_info is not None:
+            self.scenes = [
+                chunk
+                for chunk_index, chunk in enumerate(self.scenes)
+                if chunk_index % worker_info.num_workers == worker_info.id
+            ]
+
+        for sample in self.scenes:
+            scene = sample.name
+
+            if scene not in self.scene_ids:
+                continue
+            
+            # depth_paths = self.get_data_paths("depth", sample)
+            image_paths = self.get_data_paths("color", sample)
+
+            sample_image = self.convert_images(image_paths[:1])[0]
+
+            intrinsics, _, extrinsics = self.convert_poses(
+                sample, tuple(sample_image.shape[-2:]), tuple(sample_image.shape[-2:])
+            )
+
+            # A small hack with a while loop to keep sampling new indices
+            # until we get a valid sample
+            while True:
+                try:
+                    context_indices, target_indices = self.view_sampler.sample(
+                        scene,
+                        extrinsics,
+                        intrinsics,
+                    )
+
+                    # Check if context or target extrinsics have any infinite value
+                    # Some samples have missing data, we skip those
+                    if torch.isinf(extrinsics[context_indices]).any():
+                        continue
+                    if torch.isinf(extrinsics[target_indices]).any():
+                        continue
+                    if torch.isnan(extrinsics[context_indices]).any():
+                        continue
+                    if torch.isnan(extrinsics[target_indices]).any():
+                        continue
+
+                    mesh_extraction_indices = [
+                        idx for idx in range(
+                            context_indices.min().item(), 
+                            context_indices.max().item() + 1
+                        )
+                    ]
+
+                    break
+
+                except ValueError:
+                    # Skip because the example doesn't have enough frames.
+                    continue
+
+            # Load the images.
+            images = [image_paths[index] for index in mesh_extraction_indices]
+            images = self.convert_images(images).to(torch.device("cuda"))
+
+            # ## https://github.com/zju3dv/NeuralRecon/blob/master/datasets/scannet.py
+            # context_depths = [depth_paths[index] for index in context_indices]
+            # context_depths = self.convert_images(context_depths).squeeze(1) / 1000.
+            # context_depths[context_depths > 3.0] = 0.
+            # target_depths = [depth_paths[index] for index in target_indices]
+            # target_depths = self.convert_images(target_depths).squeeze(1) / 1000.
+            # target_depths[target_depths > 3.0] = 0.
+
+            intrinsics = intrinsics[mesh_extraction_indices].to(images.device)
+            extrinsics = extrinsics[mesh_extraction_indices].to(images.device)
+
+            images, intrinsics = rescale_and_crop(
+                images, 
+                intrinsics, 
+                tuple(self.cfg.image_shape),
+                depths=None
+            )
+
+            ctxt_cameras = []
+            tgt_cameras = []
+            mesh_cameras = []
+
+            near = torch.Tensor([self.near]).to(images.device)
+            far = torch.Tensor([self.far]).to(images.device)
+
+            for camera_index in mesh_extraction_indices:
+                index = camera_index - min(mesh_extraction_indices)
+                
+                cam = Camera(
+                    colmap_id=f"{camera_index:04d}",
+                    image_name=f"{scene}_{camera_index:04d}",
+                    uid=camera_index,
+                    near=near, far=far,
+                    data_device=images.device,
+                    image=images[index],
+                    extrinsics=extrinsics[index],
+                    intrinsics=intrinsics[index],
+                    gt_alpha_mask=None
+                ).to(images.device)
+
+                if camera_index in context_indices:
+                    ctxt_cameras.append(cam)
+                if camera_index in target_indices:
+                    tgt_cameras.append(cam)
+                
+                mesh_cameras.append(cam)
+
+            yield ctxt_cameras, tgt_cameras, mesh_cameras
+
+    @classmethod
+    def convert_poses(cls, scan_dir: Path, img_shape: tuple[int, int], depth_shape: tuple[int, int]):
+        poses_dir = scan_dir / "data" / "pose"
+        poses_files = sorted(poses_dir.glob("*.*"), key=cls.get_order)
+        b = len(poses_files)
+
+        color_intrinsics_path = scan_dir / "data" / "intrinsic" / "intrinsic_color.txt"
+        depth_intrinsics_path = scan_dir / "data" / "intrinsic" / "intrinsic_depth.txt"
+
+        color_intrinsics = torch.from_numpy(np.loadtxt(color_intrinsics_path))[:3, :3]
+        depth_intrinsics = torch.from_numpy(np.loadtxt(depth_intrinsics_path))[:3, :3]
+
+        # Normalize intrinsics to adjust with Re10K data ingestion
+        color_intrinsics[0, 0] /= img_shape[1]
+        color_intrinsics[1, 1] /= img_shape[0]
+        color_intrinsics[0, 2] /= img_shape[1]
+        color_intrinsics[1, 2] /= img_shape[0]
+
+        depth_intrinsics[0, 0] /= depth_shape[1]
+        depth_intrinsics[1, 1] /= depth_shape[0]
+        depth_intrinsics[0, 2] /= depth_shape[1]
+        depth_intrinsics[1, 2] /= depth_shape[0]
+
+        color_intrinsics = repeat(color_intrinsics, "h w -> b h w", b=b)
+        depth_intrinsics = repeat(depth_intrinsics, "h w -> b h w", b=b)
+
+        poses = []
+
+        for file in poses_files:
+            pose = np.loadtxt(file)
+            pose = torch.from_numpy(pose)
+            # pose[:3, 1] *= -1
+            # pose[:3, 2] *= -1
+            poses.append(pose)
+
+        poses = torch.stack(poses)
+
+        return (
+            color_intrinsics.type(torch.float32), 
+            depth_intrinsics.type(torch.float32), 
+            poses.type(torch.float32)       # This is actually c2w matrix
+        )
+    
+    def convert_images(
+        self,
+        image_paths: list[Path],
+    ) -> Float[Tensor, "batch 3 height width"] | Float[Tensor, "batch 1 height width"]:
+        torch_images = []
+        for image_path in image_paths:
+            image = cv2.imread(str(image_path), -1)
+            torch_images.append(self.to_tensor(image))
+
+        img_batch = torch.stack(torch_images)
+
+        # Add channel dimension (required for depth images)
+        if img_batch.dim() == 3:
+            img_batch = img_batch.unsqueeze(1)
+        
+        return img_batch.type(torch.float32)
+    
+    @classmethod
+    def get_data_paths(cls, data_type: Literal['color', 'depth'], scan_dir: Path):
+        image_dir = scan_dir / "data" / data_type
+        image_files = sorted(image_dir.glob("*.*"), key=cls.get_order)
+        return image_files
+    
+    @classmethod
+    def get_order(cls, file):
+        file_pattern = re.compile(r'.*?(\d+).*')
+        match = file_pattern.match(file.name)
+        if not match:
+            return math.inf
+        return int(match.groups()[0])

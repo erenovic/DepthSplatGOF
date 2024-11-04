@@ -13,6 +13,7 @@ from .cuda_splatting import DepthRenderingMode, render_cuda, render_depth_cuda
 from .decoder import Decoder, DecoderOutput
 
 from .gof_render import render
+from src.dataset.camera import Camera
 
 
 @dataclass
@@ -118,3 +119,22 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
             mode=mode,
         )
         return rearrange(result, "(b v) h w -> b v h w", b=b, v=v)
+    
+
+    def render_from_cameras(self, gaussians: Gaussians, cameras: list[Camera]) -> DecoderOutput:
+        extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)
+        intrinsics = torch.stack([camera.intrinsics for camera in cameras]).unsqueeze(0)
+        nears = torch.stack([camera.znear for camera in cameras]).transpose(0, 1)
+        fars = torch.stack([camera.zfar for camera in cameras]).transpose(0, 1)
+
+        h, w = cameras[0].image_height, cameras[0].image_width
+
+        decoder_output = self.forward(
+            gaussians=gaussians,
+            extrinsics=extrinsics,
+            intrinsics=intrinsics,
+            near=nears, far=fars,
+            image_shape=(h, w),
+            depth_mode=None
+        )
+        return decoder_output

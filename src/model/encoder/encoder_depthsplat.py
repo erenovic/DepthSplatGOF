@@ -460,6 +460,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
     def sampler(self):
         return None
     
+    @torch.no_grad()
     def get_gaussians_from_camera(self, cameras: list[Camera]) -> Tuple[Gaussians, dict]:
         scene_names = [camera.image_name for camera in cameras]
         extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)

@@ -18,11 +18,9 @@ with install_import_hook(
     from src.global_cfg import set_cfg
     from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
-    from src.model.encoder import get_encoder
-    from src.model.decoder import get_decoder
     from src.dataset import get_dataset
     from src.visualization.visergui.gui import ViserViewer
-    from src.logging import cyan
+    from src.gof_binding.load_save_utils import load_model
 
 
 @torch.no_grad()
@@ -43,27 +41,8 @@ def view_scene(cfg_dict: DictConfig):
     ####### Load the model ######################
     model_dir = Path(cfg_dict['model_dir'])
 
-    encoder, _ = get_encoder(cfg.model.encoder)
-    encoder: EncoderDepthSplat = encoder.cuda().eval()
-    decoder = get_decoder(cfg.model.decoder, cfg.dataset)
-    decoder: DecoderSplattingCUDA = decoder.cuda().eval()
-
-    # Get the checkpoint which has value *_{args.iteration}.ckpt
-    if cfg_dict['iteration'] == 0:
-        checkpoint_path = "pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth"
-    else:
-        checkpoint_path = model_dir / "checkpoints"
-        checkpoint_path = next(checkpoint_path.glob(f"*_{cfg_dict['iteration']}.ckpt"))
-
-    # Load the encoder weights and remove the prefix "encoder." from the keys.
-    checkpoint = torch.load(checkpoint_path, map_location="cuda")
-    encoder_weights = {k.replace("encoder.", ""): v for k, v in checkpoint["state_dict"].items() if k.startswith("encoder.")}
-    decoder_weights = {k.replace("decoder.", ""): v for k, v in checkpoint["state_dict"].items() if k.startswith("decoder.")}
-
-    enc_load_result = encoder.load_state_dict(encoder_weights, strict=False)
-    dec_load_result = decoder.load_state_dict(decoder_weights, strict=False)
-
-    print(cyan(f"Loaded weigths from {checkpoint_path}. Result: {enc_load_result}, {dec_load_result}"))
+    encoder: EncoderDepthSplat = load_model(cfg_dict, cfg, load_decoder=True)["encoder"]
+    decoder: DecoderSplattingCUDA = load_model(cfg_dict, cfg, load_decoder=True)["decoder"]
 
     ####### Get the dataset #####################
     dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)

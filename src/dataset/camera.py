@@ -2,21 +2,14 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from einops import rearrange, repeat
+from einops import rearrange
 from jaxtyping import Float
 from torch import Tensor
-from pathlib import Path
-from omegaconf import DictConfig
 from colorama import Fore
 
 from src.geometry.projection import get_fov, get_projection_matrix
-
 from src.visualization.camera_trajectory.wobble import generate_wobble_transformation
 from src.visualization.camera_trajectory.interpolation import interpolate_extrinsics, interpolate_intrinsics
-
-
-def cyan(text: str) -> str:
-    return f"{Fore.CYAN}{text}{Fore.RESET}"
 
 
 class Camera(nn.Module):
@@ -44,6 +37,7 @@ class Camera(nn.Module):
             extrinsics: Float[Tensor, "4 4"], 
             intrinsics: Float[Tensor, "3 3"], 
             image: Float[Tensor, "3 h w"],
+            raw_image_shape: tuple[int, int],
             image_name: str, 
             uid: int, 
             near: Float[Tensor, "1"],
@@ -55,6 +49,7 @@ class Camera(nn.Module):
         ):
         super(Camera, self).__init__()
 
+        self.idx = -1
         self.uid = uid
         self.colmap_id = colmap_id
         self.image_name = image_name
@@ -68,6 +63,8 @@ class Camera(nn.Module):
             print(e)
             print(f"[Warning] Custom device {data_device} failed, fallback to default cuda device" )
             self.data_device = torch.device("cuda")
+
+        self.raw_image_shape = raw_image_shape
 
         self.original_image = image.clamp(0.0, 1.0)
         self.image_width = self.original_image.shape[2]
@@ -131,6 +128,7 @@ def generate_cam_params_for_wobble(t: Tensor, cam_a: Camera, cam_b: Camera):
     )
     return extrinsics @ tf, intrinsics
 
+
 def get_intermediate_cameras(cam_a: Camera, cam_b: Camera, num_frames: int = 150, smooth: bool = False):
     t = torch.linspace(0, 1, num_frames, dtype=torch.float32, device=cam_a.data_device)
     if smooth: t = (torch.cos(torch.pi * (t + 1)) + 1) / 2
@@ -186,6 +184,7 @@ def patch_shim(cams: list[Camera], patch_size: int) -> list[Camera]:
                 near=cam.znear,
                 far=cam.zfar,
                 data_device=cam.data_device,
+                raw_image_shape=cam.raw_image_shape,
                 image=new_original_image,
                 extrinsics=cam.extrinsics,
                 intrinsics=new_intrinsics,
@@ -196,3 +195,13 @@ def patch_shim(cams: list[Camera], patch_size: int) -> list[Camera]:
     return new_cams
 
 
+def calculate_cameras_extent(cam_centers: Tensor):
+    avg_cam_center = cam_centers.mean(dim=0, keepdim=True)
+    dist = torch.norm(cam_centers - avg_cam_center, dim=-1, keepdim=True)
+    diagonal = dist.max()
+
+    center = avg_cam_center.flatten()
+    radius = diagonal * 1.1
+
+    translate = -center
+    return translate, radius.item()

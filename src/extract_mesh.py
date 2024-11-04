@@ -66,34 +66,69 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
     cfg = load_typed_root_config(cfg_dict)
     set_cfg(cfg_dict)
 
+    ply_path_provided = cfg.meshing.ply_path is not None
+    model_path_provided = cfg.meshing.model_path is not None
+
+    assert (
+        ply_path_provided + model_path_provided
+    ) == 1, "Exactly one of ply_path or model_path must be provided."
+
     ####### Load the model ######################
-    loaded_model = load_model(cfg_dict, cfg, load_decoder=True)
-    encoder = loaded_model["encoder"]
-    decoder = loaded_model["decoder"]
+    if cfg.meshing.model_path:
+        model_path = Path(cfg.meshing.model_path)
+        print(cyan(f"Loading model for generalizable initialization from {model_path}"))
+        loaded_model = load_model(model_path, cfg, load_decoder=True)
+        encoder = loaded_model["encoder"]
+        decoder = loaded_model["decoder"]
+
+        base_dir = Path(cfg.meshing.model_path).parent.parent
+        method_prefix = "mesh_model"
+        iteration = int(Path(cfg.meshing.model_path).stem.split("_")[-1])
+    
+    else:
+        print(cyan("Optimizing Gaussians from base point cloud"))
+        base_dir = Path("output")
+        method_prefix = "mesh_base"
+        iteration = 0
+
+    if cfg_dict.output_dir:
+        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
+    else:
+        root_save_dir = base_dir / method_prefix / f"iter_{iteration}"
 
     ####### Get the dataset #####################
     dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
-    root_save_dir =  (
-        Path(cfg_dict.output_dir) /
-        cfg.dataset.view_sampler.index_path.name.split(".")[0] /
-        f"iter_{cfg_dict['iteration']}"
-    )
-
     for (ctxt_cameras, tgt_cameras, mesh_cameras) in dataset:
-        ctxt_cameras = patch_shim(ctxt_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
-        tgt_cameras = patch_shim(tgt_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
-        mesh_cameras = patch_shim(mesh_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor)
+        ctxt_cameras = patch_shim(
+            ctxt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
+        )
+        tgt_cameras = patch_shim(
+            tgt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
+        )
+        mesh_cameras = patch_shim(
+            mesh_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
+        )
 
         scene = ctxt_cameras[0].image_name.split("_")[0]
+        print(cyan(f"Reconstructing scene {scene}..."))
 
-        save_dir = root_save_dir / scene / f"iter_{cfg_dict['iteration']}"
+        save_dir = root_save_dir / scene / "mesh_wo_optim"
         makedirs(save_dir, exist_ok=True)
 
         ####### Get the gaussians ###################
-        gaussians, visualization_dump = encoder.get_gaussians_from_camera(
-            encoder=encoder, cameras=ctxt_cameras
-        )
+        if cfg.meshing.model_path:
+            gaussians, visualization_dump = encoder.get_gaussians_from_camera(
+                cameras=ctxt_cameras
+            )
+
+        elif ply_path_provided:
+            print(cyan(f"Loading PLY file from {cfg.meshing.ply_path}"))
+            gaussians = Gaussians.load_ply(
+                max_sh_degree=cfg.meshing.sh_degree,
+                path=Path(cfg.meshing.ply_path),
+                device=torch.device("cuda")
+            )
 
         num_gaussians = (
             gaussians.mask.sum().item()
@@ -103,80 +138,81 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         print("Active number of Gaussians:", num_gaussians)
 
         ####### Render depth predictor depth ########
-        depth = (
-            visualization_dump["depth"][0, :, :, :, 0, 0].cpu().detach()
-        )  # [V, H, W]
+        if cfg.meshing.model_path:
+            depth = (
+                visualization_dump["depth"][0, :, :, :, 0, 0].cpu().detach()
+            )  # [V, H, W]
 
-        depth_concat = []
-        for depth_i in depth:
-            depth_viz = viz_depth_tensor(
-                1.0 / depth_i, return_numpy=True
-            )  # [H, W, 3]
-            depth_concat.append(depth_viz)
+            depth_concat = []
+            for depth_i in depth:
+                depth_viz = viz_depth_tensor(
+                    1.0 / depth_i, return_numpy=True
+                )  # [H, W, 3]
+                depth_concat.append(depth_viz)
 
-        depth_concat = np.concatenate(depth_concat, axis=1)  # [H, VW, 3]
-        images = torch.stack([camera.original_image for camera in ctxt_cameras])
-        images = rearrange(images, "v c h w -> h (v w) c")
-        image_concat = (images.detach().cpu().numpy() * 255).astype(np.uint8)  # [H, VW, 3]
-        depth_predictor_img = np.concatenate((image_concat, depth_concat), axis=0)  # [2H, VW, 3]
-        Image.fromarray(depth_predictor_img).save(save_dir / "depth_predictor.png")
+            depth_concat = np.concatenate(depth_concat, axis=1)  # [H, VW, 3]
+            images = torch.stack([camera.original_image for camera in ctxt_cameras])
+            images = rearrange(images, "v c h w -> h (v w) c")
+            image_concat = (images.detach().cpu().numpy() * 255).astype(np.uint8)  # [H, VW, 3]
+            depth_predictor_img = np.concatenate((image_concat, depth_concat), axis=0)  # [2H, VW, 3]
+            Image.fromarray(depth_predictor_img).save(save_dir / "depth_predictor.png")
 
-        ####### Render depth and NVS ################
-        decoder_output = render_depth_and_normal(decoder, gaussians, tgt_cameras)
+            ####### Render depth and NVS ################
+            decoder_output = render_depth_and_normal(decoder, gaussians, tgt_cameras)
 
-        color_pred = decoder_output.color[0]
-        color_gt = torch.stack([camera.original_image for camera in tgt_cameras])
-        color_ctxt = torch.stack([camera.original_image for camera in ctxt_cameras])
+            color_pred = decoder_output.color[0]
+            color_gt = torch.stack([camera.original_image for camera in tgt_cameras])
+            color_ctxt = torch.stack([camera.original_image for camera in ctxt_cameras])
 
-        ctxt_cam_ids = [camera.uid for camera in ctxt_cameras]
-        tgt_cam_ids = [camera.uid for camera in tgt_cameras]
+            ctxt_cam_ids = [camera.uid for camera in ctxt_cameras]
+            tgt_cam_ids = [camera.uid for camera in tgt_cameras]
 
-        # Construct comparison image.
-        comparison = hcat(
-            add_label(vcat(*color_ctxt), f"Context ({ctxt_cam_ids})"),
-            add_label(vcat(*color_gt), f"Target (Ground Truth {tgt_cam_ids})"),
-            add_label(vcat(*color_pred), "Target (Softmax)"),
-        )
-        prepared_image = prep_image(add_border(comparison))
+            # Construct comparison image.
+            comparison = hcat(
+                add_label(vcat(*color_ctxt), f"Context ({ctxt_cam_ids})"),
+                add_label(vcat(*color_gt), f"Target (Ground Truth {tgt_cam_ids})"),
+                add_label(vcat(*color_pred), "Target (Softmax)"),
+            )
+            prepared_image = prep_image(add_border(comparison))
 
-        Image.fromarray(prepared_image).save(save_dir / "color.png")
+            Image.fromarray(prepared_image).save(save_dir / "color.png")
 
-        # Construct depth image.
-        ctxt_depths = depth_map(visualization_dump["depth"][0, :, :, :, 0, 0])
-        ctxt_depth_images = [vcat(rgb, depth) for rgb, depth in zip(color_ctxt, ctxt_depths)]
-        ctxt_depth_images = hcat(*ctxt_depth_images)
-        depth_pred = depth_map(decoder_output.depth[0])
-        pred_images = [vcat(rgb, depth) for rgb, depth in zip(color_pred, depth_pred)]
-        pred_images = hcat(*pred_images)
-        
-        depth_images = hcat(
-            add_label(ctxt_depth_images, f"Context depth predictions ({ctxt_cam_ids})"),
-            add_label(pred_images, f"Target depth predictions ({tgt_cam_ids})"),
-        )
-        Image.fromarray(prep_image(depth_images)).save(save_dir / "depth.png")
+            # Construct depth image.
+            ctxt_depths = depth_map(visualization_dump["depth"][0, :, :, :, 0, 0])
+            ctxt_depth_images = [vcat(rgb, depth) for rgb, depth in zip(color_ctxt, ctxt_depths)]
+            ctxt_depth_images = hcat(*ctxt_depth_images)
+            depth_pred = depth_map(decoder_output.depth[0])
+            pred_images = [vcat(rgb, depth) for rgb, depth in zip(color_pred, depth_pred)]
+            pred_images = hcat(*pred_images)
+            
+            depth_images = hcat(
+                add_label(ctxt_depth_images, f"Context depth predictions ({ctxt_cam_ids})"),
+                add_label(pred_images, f"Target depth predictions ({tgt_cam_ids})"),
+            )
+            Image.fromarray(prep_image(depth_images)).save(save_dir / "depth.png")
 
-        # Construct normal image.
-        h, w = decoder_output.normal[0].shape[-2:]
-        normal = rearrange(decoder_output.normal[0], "v c h w -> v c (h w)")
+            # Construct normal image.
+            h, w = decoder_output.normal[0].shape[-2:]
+            normal = rearrange(decoder_output.normal[0], "v c h w -> v c (h w)")
 
-        # # Construct depth entropy image.
-        # depth_entropy = visualization_dump["depth_entropy_per_pixel"][0]
-        # depth_entropy = entropy_map(depth_entropy)
-        # depth_entropy = hcat(
-        #     add_label(vcat(*color_ctxt), f"Context ({ctxt_cam_ids})"),
-        #     add_label(vcat(*depth_entropy), "Depth Entropy"),
-        # )
-        # Image.fromarray(prep_image(depth_entropy)).save(save_dir / "depth_entropy.png")
+            # # Construct depth entropy image.
+            # depth_entropy = visualization_dump["depth_entropy_per_pixel"][0]
+            # depth_entropy = entropy_map(depth_entropy)
+            # depth_entropy = hcat(
+            #     add_label(vcat(*color_ctxt), f"Context ({ctxt_cam_ids})"),
+            #     add_label(vcat(*depth_entropy), "Depth Entropy"),
+            # )
+            # Image.fromarray(prep_image(depth_entropy)).save(save_dir / "depth_entropy.png")
 
-        # transform to world space
-        c2w = torch.stack([camera.extrinsics for camera in tgt_cameras])
+            # transform to world space
+            c2w = torch.stack([camera.extrinsics for camera in tgt_cameras])
 
-        normal2 = torch.bmm(c2w[:, :3, :3], normal)
-        normal = rearrange(normal2, "v c (h w) -> v c h w", h=h, w=w)
-        normal = (normal + 1.) / 2.
-        normal_images = [vcat(rgb, normal) for rgb, normal in zip(color_pred, normal)]
-        normal_images = hcat(*normal_images)
-        Image.fromarray(prep_image(normal_images)).save(save_dir / "normal.png")
+            normal2 = torch.bmm(c2w[:, :3, :3], normal)
+            normal = rearrange(normal2, "v c (h w) -> v c h w", h=h, w=w)
+            normal = (normal + 1.) / 2.
+            normal_images = [vcat(rgb, normal) for rgb, normal in zip(color_pred, normal)]
+            normal_images = hcat(*normal_images)
+            Image.fromarray(prep_image(normal_images)).save(save_dir / "normal.png")
 
         ####### Extract the mesh ####################
         marching_tetrahedra_with_binary_search(
@@ -185,10 +221,10 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             gaussians=gaussians,
             background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
             kernel_size=0.0,
-            scale_invariant=decoder.cfg.scale_invariant,
-            filter_mesh=cfg_dict['filter_mesh'],
-            texture_mesh=cfg_dict['texture_mesh'],
-            n_binary_steps=cfg_dict['n_binary_steps']
+            scale_invariant=cfg.model.decoder.scale_invariant,
+            filter_mesh=cfg.meshing.filter_mesh,
+            texture_mesh=cfg.meshing.texture_mesh,
+            n_binary_steps=cfg.meshing.n_binary_steps,
         )
 
         print(cyan(f"Extracted mesh for {scene} to {save_dir}. Quitting successfully..."))

@@ -1,0 +1,48 @@
+optimization:
+  iterations: 30000
+
+  percent_dense: 0.01
+  
+  position_lr_init:  0.00016
+  position_lr_final: 0.0000016
+  position_lr_delay_mult: 0.01
+  position_lr_max_steps: 30000
+
+  feature_lr: 0.0025
+  opacity_lr: 0.05
+  scaling_lr: 0.005
+  rotation_lr: 0.001
+  appearance_embeddings_lr: 0.001
+  appearance_network_lr: 0.001
+
+  lambda_dssim: 0.2
+  lambda_distortion: 100.0
+  distortion_from_iter: 15000
+  lambda_depth_normal: 0.05
+  depth_normal_from_iter: 15000
+
+  densify_from_iter: 500
+  densify_until_iter: 15000
+  densification_interval: 100
+  densify_grad_threshold: 0.0002
+
+  opacity_reset_interval: 3000
+
+dataset:
+  sh_degree: 4
+  model_path: null
+  white_background: false
+  sample_more_highres: false
+  use_decoupled_appearance: true
+
+testing_iterations: [5000, 10000, 15000, 20000, 25000, 30000]
+saving_iterations: [1, 10000, 15000, 20000, 30000]
+checkpoint_iterations: []
+
+save_imgs_every_n_steps: 1000
+
+model_path: null # outputs/2024-11-01/18-22-37/checkpoints/epoch_3-step_80000.ckpt
+ply_path: null
+checkpoint_path: null
+
+colmap_dir: datasets/re10k_colmap

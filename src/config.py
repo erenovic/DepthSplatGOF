@@ -11,6 +11,9 @@ from .model.decoder import DecoderCfg
 from .model.encoder import EncoderCfg
 from .model.model_wrapper import OptimizerCfg, TestCfg, TrainCfg
 
+from src.gof_binding.finetuning_config import FinetuningCfg
+from src.gof_binding.mesh_config import MeshingCfg
+
 
 @dataclass
 class CheckpointingCfg:
@@ -56,6 +59,9 @@ class RootCfg:
     train: TrainCfg
     seed: int
     use_plugins: bool
+
+    finetuning: FinetuningCfg
+    meshing: MeshingCfg
 
 
 TYPE_HOOKS = {

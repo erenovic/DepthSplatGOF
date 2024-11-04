@@ -1,0 +1,9 @@
+
+sh_degree: 4
+
+model_path: null
+ply_path: null
+
+filter_mesh: true
+texture_mesh: true
+n_binary_steps: 8

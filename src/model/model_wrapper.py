@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Optional, Protocol, runtime_checkable
 
@@ -44,11 +44,12 @@ from ..visualization.layout import add_border, hcat, vcat
 from ..visualization.validation_in_3d import render_cameras, render_projections
 from .decoder.decoder import Decoder, DepthRenderingMode, DecoderOutput
 from .encoder import Encoder
+from .types import Gaussians
 from .encoder.visualization.encoder_visualizer import EncoderVisualizer
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
-# from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
+# from src.gof_binding.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
 
 
 @dataclass
@@ -153,6 +154,9 @@ class ModelWrapper(LightningModule):
         if self.test_cfg.compute_scores:
             self.test_step_outputs = {}
             self.time_skip_steps_dict = {"encoder": 0, "decoder": 0}
+
+        # if isinstance(self.logger, WandbLogger):
+        #     self.logger.watch(self.encoder, log="gradients", log_freq=100)
 
     def training_step(self, batch, batch_idx):
         batch: BatchedExample = self.data_shim(batch)
@@ -280,6 +284,15 @@ class ModelWrapper(LightningModule):
                     clamp_large_error=self.train_cfg.train_ignore_large_loss,
                     valid_depth_mask=valid_depth_mask,
                 )
+            elif loss_fn.name == "depth_normal_consistency":
+                loss = loss_fn.forward(
+                    output,
+                    batch,
+                    gaussians,
+                    self.global_step,
+                    scale_invariant=self.decoder.cfg.scale_invariant,
+                    valid_depth_mask=valid_depth_mask,
+                )
             else:
                 loss = loss_fn.forward(
                     output,
@@ -290,6 +303,9 @@ class ModelWrapper(LightningModule):
                 )
             self.log(f"loss/{loss_fn.name}", loss)
             total_loss = total_loss + loss
+
+            if batch_idx % self.train_cfg.print_log_every_n_steps == 0:
+                self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
 
         # color loss on intermediate output
         if supervise_intermediate_depth:
@@ -393,8 +409,8 @@ class ModelWrapper(LightningModule):
         if self.step_tracker is not None:
             self.step_tracker.set_step(self.global_step)
 
-        if self.global_step == 5 and self.global_rank == 0:
-            os.system("nvidia-smi")
+        # if self.global_step == 5 and self.global_rank == 0:
+        #     os.system("nvidia-smi")
 
         return total_loss
 
@@ -1172,7 +1188,8 @@ class ModelWrapper(LightningModule):
                     params.append(param)
                 else:
                     if ("regressor" in name) or ("upsampler" in name):
-                        params.append(param)
+                        # params.append(param)
+                        param.requires_grad = False
                     else:
                         param.requires_grad = False
 
@@ -1244,6 +1261,21 @@ class ModelWrapper(LightningModule):
                 "frequency": 1,
             },
         }
+
+    def log_gaussian_param_grads(self, loss_name: str, loss: Tensor, gaussians: Gaussians):
+        # Calculate the gradient of loss with respect to the variable
+        for field in fields(gaussians):
+            attribute_name = field.name
+            attribute = getattr(gaussians, attribute_name)
+
+            if attribute is not None:
+                grad_attribute = torch.autograd.grad(outputs=loss, inputs=attribute, retain_graph=True, allow_unused=True)[0]
+
+                if grad_attribute is not None:
+                    self.log(f"grad/{attribute_name}/{loss_name}/mean", torch.abs(grad_attribute).mean())
+                    self.log(f"grad/{attribute_name}/{loss_name}/max", torch.abs(grad_attribute).max())
+                    self.log(f"grad/{attribute_name}/{loss_name}/min", torch.abs(grad_attribute).min())
+
 
     # def mesh_step(self, batch, batch_idx):
     #     batch: BatchedExample = self.data_shim(batch)

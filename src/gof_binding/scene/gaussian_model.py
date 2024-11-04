@@ -17,17 +17,30 @@ import trimesh
 from plyfile import PlyData, PlyElement
 from typing import NamedTuple
 from simple_knn._C import distCUDA2
+from pathlib import Path
 
+from src.model.types import Gaussians
 from src.gof_binding.utils.sh_utils import RGB2SH
 from src.gof_binding.utils.general_utils import inverse_sigmoid, get_expon_lr_func, build_rotation
 from src.gof_binding.utils.general_utils import strip_symmetric, build_scaling_rotation
 from src.gof_binding.scene.appearance_network import AppearanceNetwork
+from src.gof_binding.finetuning_config import OptimizationCfg
+from src.dataset.camera import Camera
 
 
 class BasicPointCloud(NamedTuple):
-    points : np.array
-    colors : np.array
-    normals : np.array
+    points: np.array
+    colors: np.array
+    normals: np.array = None
+
+
+def fetchPly(path: Path):
+    plydata = PlyData.read(path)
+    vertices = plydata['vertex']
+    positions = np.vstack([vertices['x'], vertices['y'], vertices['z']]).T
+    colors = np.vstack([vertices['red'], vertices['green'], vertices['blue']]).T / 255.0
+    # normals = np.vstack([vertices['nx'], vertices['ny'], vertices['nz']]).T
+    return BasicPointCloud(points=positions, colors=colors, normals=None)
 
 
 class GaussianModel:
@@ -50,7 +63,7 @@ class GaussianModel:
         self.rotation_activation = torch.nn.functional.normalize
 
 
-    def __init__(self, sh_degree : int):
+    def __init__(self, sh_degree: int):
         self.active_sh_degree = 0
         self.max_sh_degree = sh_degree  
         self._xyz = torch.empty(0)
@@ -89,7 +102,7 @@ class GaussianModel:
             self.spatial_lr_scale
         )
     
-    def restore(self, model_args, training_args):
+    def restore(self, model_args, training_args: OptimizationCfg):
         (self.active_sh_degree, 
         self._xyz, 
         self._features_dc, 
@@ -151,10 +164,10 @@ class GaussianModel:
         coef = torch.sqrt(det1 / det2)
         return opacity * coef[..., None]
 
-    def get_apperance_embedding(self, idx):
+    def get_apperance_embedding(self, idx: int):
         return self._appearance_embeddings[idx]
     
-    def get_covariance(self, scaling_modifier = 1):
+    def get_covariance(self, scaling_modifier: float = 1.0):
         return self.covariance_activation(self.get_scaling, scaling_modifier, self._rotation)
 
     def get_view2gaussian(self, viewmatrix):
@@ -218,7 +231,7 @@ class GaussianModel:
         return merged
 
     @torch.no_grad()
-    def compute_3D_filter(self, cameras):
+    def compute_3D_filter(self, cameras: list[Camera]):
         print("Computing 3D filter")
         #TODO consider focal length and image width
         xyz = self.get_xyz
@@ -228,39 +241,48 @@ class GaussianModel:
         # we should use the focal length of the highest resolution camera
         focal_length = 0.
         for camera in cameras:
+            # # transform points to camera space
+            # R = torch.tensor(camera.R, device=xyz.device, dtype=torch.float32)
+            # T = torch.tensor(camera.T, device=xyz.device, dtype=torch.float32)
+            #  # R is stored transposed due to 'glm' in CUDA code so we don't neet transopse here
+            # xyz_cam = xyz @ R + T[None, :]
 
-            # transform points to camera space
-            R = torch.tensor(camera.R, device=xyz.device, dtype=torch.float32)
-            T = torch.tensor(camera.T, device=xyz.device, dtype=torch.float32)
-             # R is stored transposed due to 'glm' in CUDA code so we don't neet transopse here
-            xyz_cam = xyz @ R + T[None, :]
-            
-            xyz_to_cam = torch.norm(xyz_cam, dim=1)
+            # NOTE: Modified this part to use cam.view_transform instead of R & T
+            # Just matrix multiplication, no need to decompose R and T
+            xyz_cam = (
+                camera.world_view_transform @ torch.cat(
+                    [xyz, torch.ones((xyz.shape[0], 1), device=xyz.device)], dim=1
+                ).T
+            ).T[:, :3]
+
+            # NOTE: Was not used
+            # xyz_to_cam = torch.norm(xyz_cam, dim=1)
             
             # project to screen space
             valid_depth = xyz_cam[:, 2] > 0.2 # TODO remove hard coded value
             
-            
             x, y, z = xyz_cam[:, 0], xyz_cam[:, 1], xyz_cam[:, 2]
             z = torch.clamp(z, min=0.001)
+
+            focal_x = camera.intrinsics[0, 0] * camera.image_width
+            focal_y = camera.intrinsics[1, 1] * camera.image_height
             
-            x = x / z * camera.focal_x + camera.image_width / 2.0
-            y = y / z * camera.focal_y + camera.image_height / 2.0
+            x = x / z * focal_x + camera.image_width / 2.0
+            y = y / z * focal_y + camera.image_height / 2.0
             
             # in_screen = torch.logical_and(torch.logical_and(x >= 0, x < camera.image_width), torch.logical_and(y >= 0, y < camera.image_height))
             
             # use similar tangent space filtering as in the paper
             in_screen = torch.logical_and(torch.logical_and(x >= -0.15 * camera.image_width, x <= camera.image_width * 1.15), torch.logical_and(y >= -0.15 * camera.image_height, y <= 1.15 * camera.image_height))
             
-        
             valid = torch.logical_and(valid_depth, in_screen)
             
             # distance[valid] = torch.min(distance[valid], xyz_to_cam[valid])
             distance[valid] = torch.min(distance[valid], z[valid])
             valid_points = torch.logical_or(valid_points, valid)
-            if focal_length < camera.focal_x:
-                focal_length = camera.focal_x
-        
+            if focal_length < focal_x:
+                focal_length = focal_x
+
         distance[~valid_points] = distance[valid_points].max()
         
         #TODO remove hard coded value
@@ -272,17 +294,28 @@ class GaussianModel:
         if self.active_sh_degree < self.max_sh_degree:
             self.active_sh_degree += 1
 
-    def create_from_pcd(self, pcd: BasicPointCloud, spatial_lr_scale: float):
+    def create_from_pcd(
+        self, 
+        pcd: BasicPointCloud, 
+        spatial_lr_scale: float, 
+        orig_shape: tuple[int, int], 
+        target_shape: tuple[int, int]
+    ):
         self.spatial_lr_scale = spatial_lr_scale
-        fused_point_cloud = torch.tensor(np.asarray(pcd.points)).float().cuda()
+
+        points = torch.from_numpy(pcd.points)
+        fused_point_cloud = points.float().cuda()
         fused_color = RGB2SH(torch.tensor(np.asarray(pcd.colors)).float().cuda())
         features = torch.zeros((fused_color.shape[0], 3, (self.max_sh_degree + 1) ** 2)).float().cuda()
         features[:, :3, 0 ] = fused_color
         features[:, 3:, 1:] = 0.0
 
-        print("Number of points at initialisation : ", fused_point_cloud.shape[0])
+        print("Number of points at initialization: ", fused_point_cloud.shape[0])
 
-        dist2 = torch.clamp_min(distCUDA2(torch.from_numpy(np.asarray(pcd.points)).float().cuda()), 0.0000001)
+        dist2 = torch.clamp_min(
+            distCUDA2(torch.from_numpy(np.asarray(points)).float().cuda()), 
+            0.0000001
+        )
         scales = torch.log(torch.sqrt(dist2))[...,None].repeat(1, 3)
         rots = torch.zeros((fused_point_cloud.shape[0], 4), device="cuda")
         rots[:, 0] = 1
@@ -297,7 +330,7 @@ class GaussianModel:
         self._opacity = nn.Parameter(opacities.requires_grad_(True))
         self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")
 
-    def training_setup(self, training_args):
+    def training_setup(self, training_args: OptimizationCfg):
         self.percent_dense = training_args.percent_dense
         self.xyz_gradient_accum = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
         self.xyz_gradient_accum_abs = torch.zeros((self.get_xyz.shape[0], 1), device="cuda")
@@ -345,7 +378,7 @@ class GaussianModel:
             l.append('filter_3D')
         return l
 
-    def save_ply(self, path):
+    def save_ply(self, path: Path):
         xyz = self._xyz.detach().cpu().numpy()
         normals = np.zeros_like(xyz)
         f_dc = self._features_dc.detach().transpose(1, 2).flatten(start_dim=1).contiguous().cpu().numpy()
@@ -363,7 +396,7 @@ class GaussianModel:
         el = PlyElement.describe(elements, 'vertex')
         PlyData([el]).write(path)
 
-    def save_fused_ply(self, path):
+    def save_fused_ply(self, path: Path):
         xyz = self._xyz.detach().cpu().numpy()
         normals = np.zeros_like(xyz)
         f_dc = self._features_dc.detach().transpose(1, 2).flatten(start_dim=1).contiguous().cpu().numpy()
@@ -382,38 +415,7 @@ class GaussianModel:
         elements[:] = list(map(tuple, attributes))
         el = PlyElement.describe(elements, 'vertex')
         PlyData([el]).write(path)
-    
-    @torch.no_grad()
-    def get_tetra_points(self):
-        M = trimesh.creation.box()
-        M.vertices *= 2
-        
-        rots = build_rotation(self._rotation)
-        xyz = self.get_xyz
-        scale = self.get_scaling_with_3D_filter * 3. # TODO test
-        # filter points with small opacity for bicycle scene
-        # opacity = self.get_opacity_with_3D_filter
-        # mask = (opacity > 0.1).squeeze(-1)
-        # xyz = xyz[mask]
-        # scale = scale[mask]
-        # rots = rots[mask]
-        
-        vertices = M.vertices.T    
-        vertices = torch.from_numpy(vertices).float().cuda().unsqueeze(0).repeat(xyz.shape[0], 1, 1)
-        # scale vertices first
-        vertices = vertices * scale.unsqueeze(-1)
-        vertices = torch.bmm(rots, vertices).squeeze(-1) + xyz.unsqueeze(-1)
-        vertices = vertices.permute(0, 2, 1).reshape(-1, 3).contiguous()
-        # concat center points
-        vertices = torch.cat([vertices, xyz], dim=0)
-        
-        # scale is not a good solution but use it for now
-        scale = scale.max(dim=-1, keepdim=True)[0]
-        scale_corner = scale.repeat(1, 8).reshape(-1, 1)
-        vertices_scale = torch.cat([scale_corner, scale], dim=0)
-        
-        return vertices, vertices_scale
-    
+
     def reset_opacity(self):
         # reset opacity to by considering 3D filter
         current_opacity_with_filter = self.get_opacity_with_3D_filter
@@ -435,7 +437,7 @@ class GaussianModel:
         self._opacity = optimizable_tensors["opacity"]
 
         
-    def load_ply(self, path):
+    def load_ply(self, path: Path):
         plydata = PlyData.read(path)
 
         xyz = np.stack((np.asarray(plydata.elements[0]["x"]),
@@ -664,3 +666,24 @@ class GaussianModel:
         self.xyz_gradient_accum_abs[update_filter] += torch.norm(viewspace_point_tensor.grad[update_filter,2:], dim=-1, keepdim=True)
         self.xyz_gradient_accum_abs_max[update_filter] = torch.max(self.xyz_gradient_accum_abs_max[update_filter], torch.norm(viewspace_point_tensor.grad[update_filter,2:], dim=-1, keepdim=True))
         self.denom[update_filter] += 1
+    
+    def load_from_gaussians(self, gaussians: Gaussians, spatial_lr_scale: float) -> "GaussianModel":
+        self.spatial_lr_scale = spatial_lr_scale
+
+        opacities = self.inverse_opacity_activation(gaussians.opacities[0][..., None])
+        scaling = self.scaling_inverse_activation(gaussians.scales[0])
+        rots = gaussians.rotations[0]
+
+        print("Number of points at initialisation:", opacities.shape[0])
+
+        self._xyz = nn.Parameter(gaussians.means[0].requires_grad_(True))
+        self._features_dc = nn.Parameter(
+            gaussians.harmonics[0, :, :, 0:1].transpose(1, 2).contiguous().requires_grad_(True)
+        )
+        self._features_rest = nn.Parameter(
+            gaussians.harmonics[0, :, :, 1:].transpose(1, 2).contiguous().requires_grad_(True)
+        )
+        self._scaling = nn.Parameter(scaling.requires_grad_(True))
+        self._rotation = nn.Parameter(rots.requires_grad_(True))
+        self._opacity = nn.Parameter(opacities.requires_grad_(True))
+        self.max_radii2D = torch.zeros((self.get_xyz.shape[0]), device="cuda")

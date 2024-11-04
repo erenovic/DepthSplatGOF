@@ -170,7 +170,7 @@ def marching_tetrahedra_with_binary_search(
     scale = left_scale + right_scale
     
     for step in range(n_binary_steps):
-        print("binary search in step {}".format(step))
+        print("Binary search in step {}".format(step))
         mid_points = (left_points + right_points) / 2
 
         alpha = evaluate_alpha(mid_points, views, gaussians, background, scale_invariant, kernel_size)

@@ -15,6 +15,7 @@ from math import isqrt
 from diff_gaussian_rasterization import GaussianRasterizationSettings, GaussianRasterizer
 from einops import rearrange
 from jaxtyping import Float, Bool
+from typing import Dict
 from torch import Tensor
 
 from src.geometry.projection import get_fov, get_projection_matrix
@@ -40,7 +41,7 @@ def render(
     subpixel_offset: bool = None,
     kernel_size: float = 0.0,
     return_stats: bool = False,
-):
+) -> Tensor | Dict:
     """
     Render the scene. 
     
@@ -76,6 +77,9 @@ def render(
     full_projection = view_matrix @ projection_matrix
 
     all_renderings = []
+    # all_mean_gradients = torch.zeros_like(
+    #     gaussian_means, requires_grad=True, device=gaussian_means.device
+    # ) + 0
 
     for i in range(b):
 
@@ -96,10 +100,11 @@ def render(
             opacities = gaussian_opacities[i]
 
         # Set up a tensor for the gradients of the screen-space means.
-        mean_gradients = torch.zeros_like(means, requires_grad=True)
+        mean_gradients = torch.zeros_like(means, requires_grad=True, device=means.device) + 0
         try:
             mean_gradients.retain_grad()
         except Exception:
+            # print("Could not retain grad for mean_gradients")
             pass
 
         if subpixel_offset is None:
@@ -143,6 +148,7 @@ def render(
         )
         
         all_renderings.append(rendered_image)
+        # all_mean_gradients[i] = mean_gradients
 
     # Those Gaussians that were frustum culled or had a radius of 0 were not visible.
     # They will be excluded from value updates used in the splitting criteria.
@@ -150,7 +156,8 @@ def render(
     if return_stats:
         return {
             "render": torch.stack(all_renderings),
-            "viewspace_points": mean_gradients.unsqueeze(0),
+            "viewspace_points": mean_gradients,
+            # "viewspace_points_all": all_mean_gradients,
             "visibility_filter": radii > 0,
             "radii": radii
         }

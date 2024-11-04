@@ -16,7 +16,7 @@ class LocalLogger(Logger):
         # os.system(f"rm -r {LOG_PATH}")
 
         # This attribute is consistent with WandbLogger.
-        self._save_dir: Path = save_dir / name
+        self._save_dir: Path = save_dir
         os.makedirs(self.save_dir, exist_ok=True)
 
     @property

@@ -1,44 +1,40 @@
 import torch
-from colorama import Fore
 import hydra
 from omegaconf import DictConfig
 
-from typing import Dict
+import glob
 from pathlib import Path
-from PIL import Image
-from torchvision import transforms as tf
-from jaxtyping import Float, install_import_hook
-from io import BytesIO
-from einops import rearrange
+from jaxtyping import install_import_hook
 from os import makedirs
 import warnings
 import numpy as np
 from einops import rearrange
+from pytorch_lightning.loggers.wandb import WandbLogger
+from omegaconf import DictConfig, OmegaConf
+import wandb
+import shutil
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
     ("src",),
     ("beartype", "beartype"),
 ):
-    from src.config import load_typed_root_config, RootCfg
+    from src.config import load_typed_root_config
     from src.global_cfg import set_cfg
-    from src.logging import cyan
+    from src.logging import cyan, set_logger
     
-    from src.dataset.camera import Camera, patch_shim
-    from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
+    from src.dataset.camera import patch_shim
     from src.gof_binding.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
-    from src.model.encoder import get_encoder
-    from src.model.decoder import get_decoder
     from src.dataset import get_dataset
-    from src.visualization.layout import hcat, vcat, add_border
-    from src.visualization.annotation import add_label
-    from src.misc.image_io import prep_image
-    from src.visualization.vis_entropy import entropy_map
-    from src.visualization.vis_depth import depth_map, viz_depth_tensor
+    from src.dataset.data_module import get_dataloader
+    from src.misc.LocalLogger import LocalLogger
     from src.gof_binding.load_save_utils import load_model
+    from src.gof_binding.scene.gaussian_model import GaussianModel, fetchPly
+    from src.gof_binding.training import training
+    from src.dataset.camera import calculate_cameras_extent
+    from src.model.types import Gaussians
 
 
-@torch.no_grad()
 @hydra.main(
     version_base=None,
     config_path="../config",
@@ -47,46 +43,173 @@ with install_import_hook(
 def optimize_scene(cfg_dict: DictConfig):
     cfg = load_typed_root_config(cfg_dict)
     set_cfg(cfg_dict)
+    finetuning_cfg = cfg.finetuning
+
+    torch.manual_seed(cfg.data_loader.test.seed)
+    np.random.seed(cfg.data_loader.test.seed)
+
+    checkpoint_provided = finetuning_cfg.checkpoint_path is not None
+    ply_path_provided = finetuning_cfg.ply_path is not None
+    model_path_provided = finetuning_cfg.model_path is not None
+
+    assert (
+        checkpoint_provided + ply_path_provided + model_path_provided
+    ) <= 1, (
+        "At most one of the following should be provided: "
+        "checkpoint, ply_path, model_path"
+    )
 
     ####### Get the encoder #####################
-    encoder = load_model(cfg_dict, cfg, load_decoder=False)["encoder"]
+    if finetuning_cfg.model_path:
+        print(cyan(f"Loading model from {finetuning_cfg.model_path}..."))
+        encoder = load_model(
+            Path(finetuning_cfg.model_path), 
+            cfg, load_decoder=False)["encoder"]
+
+        base_dir = Path(finetuning_cfg.model_path).parent.parent
+        method_prefix = "finetune_model"
+        iteration = int(Path(finetuning_cfg.model_path).stem.split("_")[-1])
+    
+    else:
+        # TODO: Need to add ply support here!
+        print(cyan("Optimizing Gaussians from base point cloud"))
+        base_dir = Path("output")
+        method_prefix = "finetune_base"
+        iteration = 0
+
+    if cfg_dict.output_dir:
+        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
+    else:
+        root_save_dir = base_dir / method_prefix / f"iter_{iteration}"
 
     ####### Get the dataset #####################
     dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
-    root_save_dir =  (
-        Path(cfg_dict.output_dir) /
-        cfg.dataset.view_sampler.index_path.name.split(".")[0] /
-        f"iter_{cfg_dict['iteration']}"
-    )
-
     for (ctxt_cameras, optimization_cameras) in dataset:
         ctxt_cameras = patch_shim(
-            ctxt_cameras, encoder.cfg.shim_patch_size * encoder.cfg.downscale_factor
+            ctxt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
-        scene = ctxt_cameras[0].image_name.split("_")[0]
-        save_dir = root_save_dir / scene / f"iter_{cfg_dict['iteration']}"
-        makedirs(save_dir, exist_ok=True)
-        
-        ####### Initialize the gaussians ######################
-        gaussians, _ = encoder.get_gaussians_from_camera(ctxt_cameras)
+        optimization_cameras = patch_shim(
+            optimization_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
+        )
 
-        num_gaussians = (
-            gaussians.mask.sum().item()
-            if gaussians.mask is not None
-            else gaussians.means.shape[1]
+        scene = ctxt_cameras[0].image_name.split("_")[0]
+        print(cyan(f"Optimizing scene {scene}..."))
+
+        save_dir = root_save_dir / scene
+        makedirs(save_dir, exist_ok=True)
+
+        logger = set_logger(cfg_dict, save_dir)
+        
+        _, cameras_extent = calculate_cameras_extent(
+            torch.stack([cam.camera_center for cam in optimization_cameras])
         )
-        print("Active number of Gaussians at initialization:", num_gaussians)
+
+        gaussian_model = GaussianModel(finetuning_cfg.dataset.sh_degree)
+
+        background = torch.tensor([1.0, 1.0, 1.0], device=torch.device("cuda")) 
+        background = (0 * background) if not finetuning_cfg.dataset.white_background else background
+
+        ####### Initialize the gaussians ######################
+        if finetuning_cfg.model_path:
+            print(cyan("Using generalizable initialization..."))
+            gaussians, _ = encoder.get_gaussians_from_camera(ctxt_cameras)
+            sh_degree = int(np.sqrt(gaussians.harmonics.shape[-1]) - 1)
+            gaussian_model.load_from_gaussians(gaussians, spatial_lr_scale=cameras_extent)
+            gaussian_model.active_sh_degree = sh_degree
+
+            marching_tetrahedra_with_binary_search(
+                save_dir / "mesh_before_optim",
+                optimization_cameras,
+                gaussians,
+                background,
+                scale_invariant=cfg.model.decoder.scale_invariant,
+                kernel_size=0.0,
+                filter_mesh=cfg.meshing.filter_mesh,
+                texture_mesh=cfg.meshing.texture_mesh,
+            )
+        else:
+            if finetuning_cfg.ply_path is not None:
+                print(cyan(f"Loading PLY file from {finetuning_cfg.ply_path}..."))
+                gaussian_model.load_ply(finetuning_cfg.ply_path)
+            else:
+                print(cyan("Initializing from COLMAP..."))
+                colmap_scenes = glob.glob(f"{finetuning_cfg.colmap_dir}/*")
+                current_scene_cands = [
+                    scene_cand for scene_cand in colmap_scenes if (scene in scene_cand)
+                ]
+                
+                if len(current_scene_cands) == 0:
+                    print(f"No scene found for {scene}!")
+                    shutil.rmtree(save_dir, ignore_errors=True)
+                    continue
+
+                pcd = fetchPly(Path(current_scene_cands[0]) / "points3D.ply")
+                gaussian_model.create_from_pcd(
+                    pcd, cameras_extent, 
+                    ctxt_cameras[0].raw_image_shape, 
+                    (ctxt_cameras[0].image_height, ctxt_cameras[0].image_width)
+                )
+                
+        ####### Set up the training ######################
+        gaussian_model.training_setup(finetuning_cfg.optimization)
+
+        first_iter = 0
+        if finetuning_cfg.checkpoint_path:
+            print(cyan(f"Loading checkpoint from {finetuning_cfg.checkpoint_path}..."))
+            (model_params, first_iter) = torch.load(finetuning_cfg.checkpoint_path)
+            gaussian_model.restore(model_params, finetuning_cfg.optimization)
+
+        # num_gaussians = (
+        #     gaussians.mask.sum().item()
+        #     if gaussians.mask is not None
+        #     else gaussians.means.shape[1]
+        # )
+        # print("Active number of Gaussians at initialization:", num_gaussians)
 
         ####### Optimize the scene ######################
-        # TODO
-        optimized_gaussians = run_gof_optimization(gaussians, cameras)
+        try:
+            optimized_gaussians = training(
+                finetuning_cfg,
+                gaussian_model, 
+                optimization_cameras,
+                background,
+                cameras_extent=cameras_extent,
+                save_dir=save_dir,
+                logger=logger,
+                is_save_images=True,
+                first_iter=first_iter,
+            )
+        except Exception as e:
+            print(
+                cyan(f"Optimization failed for scene {scene}. Skipping...")
+            )
+            print(e)
+            shutil.rmtree(save_dir, ignore_errors=True)
+            continue
 
-        ####### Save gaussians as .ply file #############
-        # TODO
+        optimized_gaussians = Gaussians(
+            optimized_gaussians.get_xyz.unsqueeze(0),
+            None,
+            optimized_gaussians.get_features.transpose(1, 2).unsqueeze(0),
+            optimized_gaussians.get_opacity_with_3D_filter[..., 0].unsqueeze(0),
+            optimized_gaussians.get_scaling_with_3D_filter.unsqueeze(0),
+            optimized_gaussians.get_rotation.unsqueeze(0),
+            mask=None,
+            filter_3D=optimized_gaussians.filter_3D[..., 0].unsqueeze(0),
+        )
 
         ####### Extract and save the mesh ###############
-
+        marching_tetrahedra_with_binary_search(
+            save_dir / "mesh",
+            optimization_cameras,
+            optimized_gaussians,
+            background,
+            scale_invariant=cfg.model.decoder.scale_invariant,
+            kernel_size=0.0,
+            filter_mesh=cfg.meshing.filter_mesh,
+            texture_mesh=cfg.meshing.texture_mesh,
+        )
     
 if __name__ == "__main__":
     # # Set up command line argument parser

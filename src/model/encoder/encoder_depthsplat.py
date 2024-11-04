@@ -426,7 +426,8 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             rearrange(
                 gaussians.opacities > self.min_opacity_for_pruning,
                 "b v r srf spp -> b (v r srf spp)",
-            ) if self.min_opacity_for_pruning > 0.0 else None
+            ) if self.min_opacity_for_pruning > 0.0 else None,
+            filter_3D=None,
         )
 
         if self.cfg.return_depth:
@@ -477,6 +478,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         visualization_dump = {}
         gaussians = self.forward(
-            context_dict, global_step=0, deterministic=False, scene_names=scene_names
+            context_dict, global_step=0, deterministic=False, scene_names=scene_names,
+            visualization_dump=visualization_dump
         )
         return gaussians, visualization_dump

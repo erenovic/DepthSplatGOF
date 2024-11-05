@@ -16,6 +16,7 @@ from .view_sampler import ViewSampler
 from .camera import Camera
 from .shims.crop_shim import rescale_and_crop
 from ..geometry.projection import get_fov
+from src.logging import cyan
 
 
 @dataclass
@@ -46,6 +47,7 @@ class CameraDatasetDL3DVCfg(DatasetCfgCommon):
     overfit_max_views: Optional[int] = None
     sort_context_index: Optional[bool] = False
     use_index_to_load_chunk: Optional[bool] = False
+    is_finetuning: bool = False
 
 
 class CameraDatasetDL3DV(IterableDataset):
@@ -71,6 +73,8 @@ class CameraDatasetDL3DV(IterableDataset):
         self.to_tensor = tf.ToTensor()
 
         assert stage == "test", "Currently only testing is supported for mesh datasets"
+
+        print(cyan(f"Dataset is prepared for Finetuning: {self.cfg.is_finetuning}"))
 
         if cfg.near != -1:
             self.near = cfg.near
@@ -124,12 +128,6 @@ class CameraDatasetDL3DV(IterableDataset):
                         extrinsics,
                         intrinsics,
                     )
-                    mesh_extraction_indices = [
-                        idx for idx in range(
-                            context_indices.min().item(), 
-                            context_indices.max().item()+1
-                        )
-                    ]
                     context_indices = (
                         context_indices.sort()[0]
                         if self.cfg.sort_context_index
@@ -140,6 +138,18 @@ class CameraDatasetDL3DV(IterableDataset):
                         if self.cfg.sort_target_index
                         else target_indices
                     )
+
+                    if self.cfg.is_finetuning:
+                        # If we are finetuning, pick all cameras
+                        task_indices = torch.arange(len(extrinsics)).tolist()
+                    else:
+                        # Otherwise we are doing mesh extraction
+                        task_indices = [
+                            idx for idx in range(
+                                context_indices.min().item(), 
+                                context_indices.max().item()+1
+                            )
+                        ]
                     # reverse the context
                     # context_indices = torch.flip(context_indices, dims=[0])
                     # print(context_indices)
@@ -152,13 +162,15 @@ class CameraDatasetDL3DV(IterableDataset):
                     continue
 
                 # Load the images.
-                images = [sample['images'][index] for index in mesh_extraction_indices]
+                images = [sample['images'][index] for index in task_indices]
                 
                 try:
                     images = self.convert_images(images).to(torch.device("cuda"))
                 except OSError:
                     # some data might be corrupted
                     continue
+
+                raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
 
                 # Skip the example if the images don't have the right shape.
                 expected_shape = tuple([3, *self.cfg.ori_image_shape])  # (3, 270, 480) or (3, 540, 960)
@@ -174,15 +186,15 @@ class CameraDatasetDL3DV(IterableDataset):
                     continue
 
                 # check the extrinsics
-                if any(torch.isnan(torch.det(extrinsics[mesh_extraction_indices][:, :3, :3]))):
+                if any(torch.isnan(torch.det(extrinsics[task_indices][:, :3, :3]))):
                     # print('invalid extrinsics')
                     continue
-                if not torch.allclose(torch.det(extrinsics[mesh_extraction_indices][:, :3, :3]), torch.det(extrinsics[target_indices][:, :3, :3]).new_tensor(1)):
+                if not torch.allclose(torch.det(extrinsics[task_indices][:, :3, :3]), torch.det(extrinsics[target_indices][:, :3, :3]).new_tensor(1)):
                     # print('invalid extrinsics')
                     continue
 
-                intrinsics = intrinsics[mesh_extraction_indices].to(images.device)
-                extrinsics = extrinsics[mesh_extraction_indices].to(images.device)
+                intrinsics = intrinsics[task_indices].to(images.device)
+                extrinsics = extrinsics[task_indices].to(images.device)
 
                 images, intrinsics = rescale_and_crop(
                     images, 
@@ -193,13 +205,13 @@ class CameraDatasetDL3DV(IterableDataset):
 
                 ctxt_cameras = []
                 tgt_cameras = []
-                mesh_cameras = []
+                task_cameras = []
 
                 near = torch.Tensor([self.near]).to(images.device)
                 far = torch.Tensor([self.far]).to(images.device)
 
-                for camera_index in mesh_extraction_indices:
-                    index = camera_index - min(mesh_extraction_indices)
+                for camera_index in task_indices:
+                    index = camera_index - min(task_indices)
 
                     cam = Camera(
                         colmap_id=f"{camera_index:04d}",
@@ -208,6 +220,7 @@ class CameraDatasetDL3DV(IterableDataset):
                         near=near, far=far,
                         data_device=images.device,
                         image=images[index],
+                        raw_image_shape=raw_image_shapes[index],
                         extrinsics=extrinsics[index],
                         intrinsics=intrinsics[index],
                         gt_alpha_mask=None
@@ -218,11 +231,11 @@ class CameraDatasetDL3DV(IterableDataset):
                     if camera_index in target_indices:
                         tgt_cameras.append(cam)
                     
-                    mesh_cameras.append(cam)
+                    task_cameras.append(cam)
 
                 # mesh_cameras = get_mesh_cameras(ctxt_cameras[0], ctxt_cameras[-1])
 
-                yield ctxt_cameras, tgt_cameras, mesh_cameras
+                yield ctxt_cameras, tgt_cameras, task_cameras
 
     def convert_images(
         self,

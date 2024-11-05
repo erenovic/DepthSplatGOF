@@ -15,6 +15,7 @@ from .types import Stage
 from .view_sampler import ViewSampler
 from .camera import Camera
 from .shims.crop_shim import rescale_and_crop
+from src.logging import cyan
 
 
 @dataclass
@@ -37,6 +38,7 @@ class CameraDatasetRE10kCfg(DatasetCfgCommon):
     train_times_per_scene: int = 1
     highres: bool = False
     use_index_to_load_chunk: Optional[bool] = False
+    is_finetuning: bool = False
 
 
 class CameraDatasetRE10k(IterableDataset):
@@ -62,6 +64,8 @@ class CameraDatasetRE10k(IterableDataset):
         self.to_tensor = tf.ToTensor()
 
         assert stage == "test", "Currently only testing is supported for mesh datasets"
+
+        print(cyan(f"Dataset is prepared for Finetuning: {self.cfg.is_finetuning}"))
 
         if cfg.near != -1:
             self.near = cfg.near
@@ -115,12 +119,18 @@ class CameraDatasetRE10k(IterableDataset):
                         extrinsics,
                         intrinsics,
                     )
-                    mesh_extraction_indices = [
-                        idx for idx in range(
-                            context_indices.min().item(), 
-                            context_indices.max().item()+1
-                        )
-                    ]
+
+                    if self.cfg.is_finetuning:
+                        # If we are finetuning, pick all cameras
+                        task_indices = torch.arange(len(extrinsics)).tolist()
+                    else:
+                        # Otherwise we are doing mesh extraction
+                        task_indices = [
+                            idx for idx in range(
+                                context_indices.min().item(), 
+                                context_indices.max().item()+1
+                            )
+                        ]
                     # reverse the context
                     # context_indices = torch.flip(context_indices, dims=[0])
                     # print(context_indices)
@@ -130,11 +140,13 @@ class CameraDatasetRE10k(IterableDataset):
 
                 # Load the images.
 
-                images = [sample['images'][index] for index in mesh_extraction_indices]
+                images = [sample['images'][index] for index in task_indices]
                 images = self.convert_images(images).to(torch.device("cuda"))
 
-                intrinsics = intrinsics[mesh_extraction_indices].to(images.device)
-                extrinsics = extrinsics[mesh_extraction_indices].to(images.device)
+                intrinsics = intrinsics[task_indices].to(images.device)
+                extrinsics = extrinsics[task_indices].to(images.device)
+
+                raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
 
                 images, intrinsics = rescale_and_crop(
                     images, 
@@ -145,13 +157,13 @@ class CameraDatasetRE10k(IterableDataset):
 
                 ctxt_cameras = []
                 tgt_cameras = []
-                mesh_cameras = []
+                task_cameras = []
 
                 near = torch.Tensor([self.near]).to(images.device)
                 far = torch.Tensor([self.far]).to(images.device)
 
-                for camera_index in mesh_extraction_indices:
-                    index = camera_index - min(mesh_extraction_indices)
+                for camera_index in task_indices:
+                    index = camera_index - min(task_indices)
 
                     cam = Camera(
                         colmap_id=f"{camera_index:04d}",
@@ -160,6 +172,7 @@ class CameraDatasetRE10k(IterableDataset):
                         near=near, far=far,
                         data_device=images.device,
                         image=images[index],
+                        raw_image_shape=raw_image_shapes[index],
                         extrinsics=extrinsics[index],
                         intrinsics=intrinsics[index],
                         gt_alpha_mask=None
@@ -170,11 +183,11 @@ class CameraDatasetRE10k(IterableDataset):
                     if camera_index in target_indices:
                         tgt_cameras.append(cam)
                     
-                    mesh_cameras.append(cam)
+                    task_cameras.append(cam)
 
                 # mesh_cameras = get_mesh_cameras(ctxt_cameras[0], ctxt_cameras[-1])
 
-                yield ctxt_cameras, tgt_cameras, mesh_cameras
+                yield ctxt_cameras, tgt_cameras, task_cameras
 
     def convert_images(
         self,

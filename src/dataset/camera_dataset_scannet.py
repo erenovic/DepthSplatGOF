@@ -17,6 +17,7 @@ from .types import Stage
 from .view_sampler import ViewSampler
 from .camera import Camera
 from .shims.crop_shim import rescale_and_crop
+from src.logging import cyan
 
 
 @dataclass
@@ -39,6 +40,7 @@ class CameraDatasetScannetCfg(DatasetCfgCommon):
     train_times_per_scene: int = 1
     highres: bool = False
     use_index_to_load_chunk: bool = False
+    is_finetuning: bool = False
 
 
 class CameraDatasetScannet(IterableDataset):
@@ -66,6 +68,8 @@ class CameraDatasetScannet(IterableDataset):
         self.scene_ids = cfg.scene_ids
 
         assert stage == "test", "Currently only testing is supported for mesh datasets"
+
+        print(cyan(f"Dataset is prepared for Finetuning: {self.cfg.is_finetuning}"))
 
         if cfg.near != -1:
             self.near = cfg.near
@@ -131,12 +135,17 @@ class CameraDatasetScannet(IterableDataset):
                     if torch.isnan(extrinsics[target_indices]).any():
                         continue
 
-                    mesh_extraction_indices = [
-                        idx for idx in range(
-                            context_indices.min().item(), 
-                            context_indices.max().item() + 1
-                        )
-                    ]
+                    if self.cfg.is_finetuning:
+                        # If we are finetuning, pick all cameras
+                        task_indices = torch.arange(len(extrinsics)).tolist()
+                    else:
+                        # Otherwise we are doing mesh extraction
+                        task_indices = [
+                            idx for idx in range(
+                                context_indices.min().item(), 
+                                context_indices.max().item()+1
+                            )
+                        ]
 
                     break
 
@@ -145,8 +154,10 @@ class CameraDatasetScannet(IterableDataset):
                     continue
 
             # Load the images.
-            images = [image_paths[index] for index in mesh_extraction_indices]
+            images = [image_paths[index] for index in task_indices]
             images = self.convert_images(images).to(torch.device("cuda"))
+
+            raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
 
             # ## https://github.com/zju3dv/NeuralRecon/blob/master/datasets/scannet.py
             # context_depths = [depth_paths[index] for index in context_indices]
@@ -156,8 +167,8 @@ class CameraDatasetScannet(IterableDataset):
             # target_depths = self.convert_images(target_depths).squeeze(1) / 1000.
             # target_depths[target_depths > 3.0] = 0.
 
-            intrinsics = intrinsics[mesh_extraction_indices].to(images.device)
-            extrinsics = extrinsics[mesh_extraction_indices].to(images.device)
+            intrinsics = intrinsics[task_indices].to(images.device)
+            extrinsics = extrinsics[task_indices].to(images.device)
 
             images, intrinsics = rescale_and_crop(
                 images, 
@@ -168,13 +179,13 @@ class CameraDatasetScannet(IterableDataset):
 
             ctxt_cameras = []
             tgt_cameras = []
-            mesh_cameras = []
+            task_cameras = []
 
             near = torch.Tensor([self.near]).to(images.device)
             far = torch.Tensor([self.far]).to(images.device)
 
-            for camera_index in mesh_extraction_indices:
-                index = camera_index - min(mesh_extraction_indices)
+            for camera_index in task_indices:
+                index = camera_index - min(task_indices)
                 
                 cam = Camera(
                     colmap_id=f"{camera_index:04d}",
@@ -183,6 +194,7 @@ class CameraDatasetScannet(IterableDataset):
                     near=near, far=far,
                     data_device=images.device,
                     image=images[index],
+                    raw_image_shape=raw_image_shapes[index],
                     extrinsics=extrinsics[index],
                     intrinsics=intrinsics[index],
                     gt_alpha_mask=None
@@ -193,9 +205,9 @@ class CameraDatasetScannet(IterableDataset):
                 if camera_index in target_indices:
                     tgt_cameras.append(cam)
                 
-                mesh_cameras.append(cam)
+                task_cameras.append(cam)
 
-            yield ctxt_cameras, tgt_cameras, mesh_cameras
+                yield ctxt_cameras, tgt_cameras, task_cameras
 
     @classmethod
     def convert_poses(cls, scan_dir: Path, img_shape: tuple[int, int], depth_shape: tuple[int, int]):

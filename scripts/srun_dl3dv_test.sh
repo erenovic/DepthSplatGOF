@@ -48,27 +48,44 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-MODEL_DIR=outputs/2024-10-22/19-07-00
-OUTPUT_DIR=$MODEL_DIR/viewer
-ITERATION=5000
+MODEL_DIR=outputs/2024-10-23/no_mask_depth_distortion
+ITERATION=20000
+N_CTXT_VIEWS=4
+OUTPUT_DIR=$MODEL_DIR/test/dl3dv/iter_$ITERATION/nctxt${N_CTXT_VIEWS}
 
 # evaluate on re10k
-python -m src.viewer +experiment=re10k \
+CUDA_VISIBLE_DEVICES=0 python -m src.main +experiment=dl3dv \
     wandb.mode=disabled \
-    wandb.name=gof_depthsplat \
-    dataset.name=camera_re10k \
-    dataset.scene_ids=[] \
-    dataset.test_chunk_interval=1 \
+    mode=test \
+    dataset.near=1. \
+    dataset.far=200. \
+    dataset/view_sampler=evaluation \
+    dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
+    dataset.view_sampler.index_path=assets/dl3dv_start_0_distance_50_ctx_4v_tgt_4v_video_0-50.json \
     model.encoder.upsample_factor=4 \
     model.encoder.lowest_feature_resolution=4 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
-    mode=test \
-    dataset/view_sampler=evaluation \
+    checkpointing.pretrained_model=$MODEL_DIR/checkpoints/epoch_0-step_20000.ckpt \
     test.compute_scores=true \
-    wandb.mode=disabled \
-    output_dir=$OUTPUT_DIR \
-    +model_dir=$MODEL_DIR \
-    +iteration=$ITERATION
-    # train.viewer=true
-    # checkpointing.resume=true \
+    test.save_image=true \
+    test.save_depth=true \
+    test.save_gt_image=false \
+    output_dir=$OUTPUT_DIR
+
+    # dataset.view_sampler.index_path=assets/dl3dv_start_0_distance_10_ctx_2v_tgt_4v.json \
+    # model.encoder.grid_sample_disable_cudnn=true \
+
+
+# python -m src.main +experiment=dl3dv \
+#     wandb.mode=disabled \
+#     wandb.name=gof_depthsplat \
+#     dataset.test_chunk_interval=1 \
+#     checkpointing.pretrained_model=$MODEL_DIR/checkpoints/epoch_0-step_20000.ckpt \
+#     mode=test \
+#     dataset/view_sampler=evaluation \
+#     test.compute_scores=true \
+#     wandb.mode=disabled \
+    
+#     # train.viewer=true
+#     # checkpointing.resume=true \

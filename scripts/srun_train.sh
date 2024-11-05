@@ -65,18 +65,23 @@ nvcc --version
 #     trainer.num_nodes=1
 
 python -m src.main +experiment=re10k \
-    data_loader.train.batch_size=3 \
+    data_loader.train.batch_size=1 \
     dataset.test_chunk_interval=10 \
     trainer.max_steps=150000 \
     train.no_log_projections=true \
-    model.encoder.upsample_factor=4 \
-    model.encoder.lowest_feature_resolution=4 \
+    model.encoder.upsample_factor=8 \
+    model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
     model.encoder.return_depth=true \
-    checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
+    optimizer.disable_depth_predictor_optimization=false \
+    loss.depth_normal_consistency.weight=0.1 \
+    checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
+    wandb.mode=disabled \
     wandb.project=depthsplat \
-    wandb.mode=disabled
+    wandb.name=deneme
+    # wandb.mode=disabled
+    # checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
     # checkpointing.pretrained_monodepth=pretrained/depth_anything_v2_vits.pth \
     # checkpointing.pretrained_mvdepth=pretrained/gmflow-scale1-things-e9887eda.pth \
     

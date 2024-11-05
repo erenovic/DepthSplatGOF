@@ -48,31 +48,26 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-MODEL_DIR=outputs/2024-10-22/19-07-00
-OUTPUT_DIR=$MODEL_DIR/viewer
-ITERATION=5000
+MODEL_DIR=outputs/2024-11-01/18-22-37
+OUTPUT_DIR=$MODEL_DIR/mesh
+INDEX_PATH=assets/evaluation_index_re10k.json
+N_CTXT_VIEWS=2
+ITERATION=70000
 
 # evaluate on re10k
-python -m src.extract_mesh +experiment=re10k \
+CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=re10k \
     wandb.mode=disabled \
-    wandb.name=gof_depthsplat \
+    mode=test \
     dataset.name=camera_re10k \
-    dataset.scene_ids=[] \
-    dataset.test_chunk_interval=1 \
-    model.encoder.upsample_factor=4 \
-    model.encoder.lowest_feature_resolution=4 \
+    dataset.scene_ids=["bac90b67024759ee"] \
+    dataset/view_sampler=evaluation \
+    dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
+    dataset.view_sampler.index_path=$INDEX_PATH \
+    model.encoder.upsample_factor=8 \
+    model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
-    mode=test \
-    dataset/view_sampler=evaluation \
-    test.compute_scores=true \
-    wandb.mode=disabled \
-    test.save_image=true \
-    test.save_gt_image=false \
-    output_dir=$OUTPUT_DIR \
-    +model_dir=$MODEL_DIR \
-    +iteration=$ITERATION \
-    +filter_mesh=true +texture_mesh=true \
-    +n_binary_steps=8
+    meshing.model_path=outputs/2024-11-01/18-22-37/checkpoints/epoch_4-step_100000.ckpt \
+    output_dir=output/init_from_model
     # train.viewer=true
     # checkpointing.resume=true \

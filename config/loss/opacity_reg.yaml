@@ -1,5 +1,5 @@
 opacity_reg:
-  weights: [0.1]
+  weights: [0.0001]
   apply_after_step: 0
-  warmup_steps: -1
-  has_weight_schedule: false
+  warmup_steps: 50000
+  has_weight_schedule: true

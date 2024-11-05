@@ -1,0 +1,5 @@
+smoothness:
+  weight: 0.001
+  apply_after_step: 50000
+  warmup_steps: -1
+  has_weight_schedule: true

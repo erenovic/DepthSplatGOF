@@ -45,4 +45,4 @@ model_path: null # outputs/2024-11-01/18-22-37/checkpoints/epoch_3-step_80000.ck
 ply_path: null
 checkpoint_path: null
 
-colmap_dir: datasets/re10k_colmap
+colmap_dir: null

@@ -6,6 +6,8 @@ from jaxtyping import Float, Bool
 import torch
 from torch import Tensor
 import numpy as np
+from src.dataset.camera import Camera
+from src.logging import cyan
 
 
 @dataclass
@@ -92,3 +94,82 @@ class Gaussians:
             filter_3D=filter_3D.unsqueeze(0),
             mask=None,
         )
+
+    @torch.no_grad()
+    def compute_filter_3D(self, cameras: list[Camera]) -> Float[Tensor, "batch gaussian"]:
+        print(cyan("Computing 3D filter..."))
+
+        #TODO consider focal length and image width
+        xyz = self.means[0]
+        distance = torch.ones((xyz.shape[0]), device=xyz.device) * 100000.0
+        valid_points = torch.zeros((xyz.shape[0]), device=xyz.device, dtype=torch.bool)
+        
+        # we should use the focal length of the highest resolution camera
+        focal_length = 0.
+        for camera in cameras:
+            # # transform points to camera space
+            # R = torch.tensor(camera.R, device=xyz.device, dtype=torch.float32)
+            # T = torch.tensor(camera.T, device=xyz.device, dtype=torch.float32)
+            #  # R is stored transposed due to 'glm' in CUDA code so we don't neet transopse here
+            # xyz_cam = xyz @ R + T[None, :]
+
+            # NOTE: Modified this part to use cam.view_transform instead of R & T
+            # Just matrix multiplication, no need to decompose R and T
+            xyz_cam = (
+                camera.world_view_transform.T @ torch.cat(
+                    [xyz, torch.ones((xyz.shape[0], 1), device=xyz.device)], dim=1
+                ).T
+            ).T[:, :3]
+
+            # NOTE: Was not used
+            # xyz_to_cam = torch.norm(xyz_cam, dim=1)
+            
+            # project to screen space
+            valid_depth = xyz_cam[:, 2] > 0.2 # TODO remove hard coded value
+            
+            x, y, z = xyz_cam[:, 0], xyz_cam[:, 1], xyz_cam[:, 2]
+            z = torch.clamp(z, min=0.001)
+
+            focal_x = camera.intrinsics[0, 0] * camera.image_width
+            focal_y = camera.intrinsics[1, 1] * camera.image_height
+            
+            x = x / z * focal_x + camera.image_width / 2.0
+            y = y / z * focal_y + camera.image_height / 2.0
+            
+            # in_screen = torch.logical_and(torch.logical_and(x >= 0, x < camera.image_width), torch.logical_and(y >= 0, y < camera.image_height))
+            
+            # use similar tangent space filtering as in the paper
+            in_screen = torch.logical_and(torch.logical_and(x >= -0.15 * camera.image_width, x <= camera.image_width * 1.15), torch.logical_and(y >= -0.15 * camera.image_height, y <= 1.15 * camera.image_height))
+            
+            valid = torch.logical_and(valid_depth, in_screen)
+            
+            # distance[valid] = torch.min(distance[valid], xyz_to_cam[valid])
+            distance[valid] = torch.min(distance[valid], z[valid])
+            valid_points = torch.logical_or(valid_points, valid)
+            if focal_length < focal_x:
+                focal_length = focal_x
+
+        distance[~valid_points] = distance[valid_points].max()
+        
+        #TODO remove hard coded value
+        #TODO box to gaussian transform
+        filter_3D = (distance / focal_length * (0.2 ** 0.5)).unsqueeze(0)
+        self.filter_3D = filter_3D
+
+        return filter_3D
+
+    @property
+    def get_scaling_with_3D_filter(self):
+        scales = torch.square(self.scales) + torch.square(self.filter_3D[..., None])
+        return torch.sqrt(scales)
+
+    @property
+    def get_opacity_with_3D_filter(self):
+        scales_square = torch.square(self.scales)
+        det1 = scales_square.prod(dim=-1)
+        
+        scales_after_square = scales_square + torch.square(self.filter_3D[..., None])
+        det2 = scales_after_square.prod(dim=-1)
+
+        coeff = torch.sqrt(det1 / det2)
+        return self.opacities * coeff

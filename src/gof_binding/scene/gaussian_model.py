@@ -250,7 +250,7 @@ class GaussianModel:
             # NOTE: Modified this part to use cam.view_transform instead of R & T
             # Just matrix multiplication, no need to decompose R and T
             xyz_cam = (
-                camera.world_view_transform @ torch.cat(
+                camera.world_view_transform.T @ torch.cat(
                     [xyz, torch.ones((xyz.shape[0], 1), device=xyz.device)], dim=1
                 ).T
             ).T[:, :3]

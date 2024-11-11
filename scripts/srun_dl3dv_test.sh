@@ -2,7 +2,7 @@
 
 ### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
 ### Note: --gres=gpu:x should equal to ntasks-per-node
-#SBATCH --job-name=trainjob_scratch
+#SBATCH --job-name=dl3dv_test
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 ########SBATCH --ntasks=2              # total number of tasks (CPU cores)
 #SBATCH --ntasks-per-node=2

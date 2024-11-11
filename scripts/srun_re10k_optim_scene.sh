@@ -2,7 +2,7 @@
 
 ### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
 ### Note: --gres=gpu:x should equal to ntasks-per-node
-#SBATCH --job-name=trainjob_scratch
+#SBATCH --job-name=optim_re10k
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 ########SBATCH --ntasks=2              # total number of tasks (CPU cores)
 #SBATCH --ntasks-per-node=2
@@ -48,18 +48,15 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-MODEL_DIR=outputs/2024-11-01/18-22-37
-OUTPUT_DIR=$MODEL_DIR/finetuning
 INDEX_PATH=assets/evaluation_index_re10k.json
-N_CTXT_VIEWS=2
-ITERATION=70000
+N_CTXT_VIEWS=-1
 
 # evaluate on re10k
 CUDA_VISIBLE_DEVICES=0 python -m src.optimize_scene +experiment=re10k \
     wandb.mode=disabled \
     mode=test \
     dataset.name=camera_re10k \
-    dataset.scene_ids=["bac90b67024759ee"] \
+    dataset.scene_ids=["2a695d52faf1949e","0e2653d00e3fc05a","c8de87bb03e6ba4c"] \
     dataset/view_sampler=evaluation \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
     dataset.view_sampler.index_path=$INDEX_PATH \
@@ -67,6 +64,8 @@ CUDA_VISIBLE_DEVICES=0 python -m src.optimize_scene +experiment=re10k \
     model.encoder.upsample_factor=8 \
     model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
-    model.encoder.feature_upsampler_channels=64
+    model.encoder.feature_upsampler_channels=64 \
+    finetuning.colmap_dir=datasets/re10k_colmap \
+    output_dir=output/gof_re10k
     # train.viewer=true
     # checkpointing.resume=true \

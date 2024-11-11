@@ -2,7 +2,7 @@
 
 ### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
 ### Note: --gres=gpu:x should equal to ntasks-per-node
-#SBATCH --job-name=trainjob_scratch
+#SBATCH --job-name=scannet_mesh
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 ########SBATCH --ntasks=2              # total number of tasks (CPU cores)
 #SBATCH --ntasks-per-node=2
@@ -48,11 +48,17 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-MODEL_DIR=outputs/2024-10-28/17-07-30
-ITERATION=20000
+# Add key-value pairs
+INDEX_PATHS["2"]="assets/evaluation_index_scannet_nctxt2.json"
+INDEX_PATHS["4"]="assets/evaluation_index_scannet_nctxt4.json"
+INDEX_PATHS["6"]="assets/evaluation_index_scannet_nctxt6.json"
+
+MODEL_DIR=outputs/2024-11-09/13-58-40
+CHECKPOINT_PATH=$MODEL_DIR/checkpoints/epoch_1-step_30000.ckpt
 N_CTXT_VIEWS=2
-INDEX_PATH=assets/evaluation_index_scannet_nctxt2.json
-OUTPUT_DIR=$MODEL_DIR/mesh
+
+OUTPUT_DIR=$MODEL_DIR/scannet_mesh/nctxt$N_CTXT_VIEWS
+INDEX_PATH=${INDEX_PATHS[$N_CTXT_VIEWS]}
 
 # evaluate on re10k
 CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=scannet \
@@ -67,25 +73,8 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=scannet \
     model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
-    output_dir=$OUTPUT_DIR \
-    +model_dir=$MODEL_DIR \
-    +iteration=$ITERATION \
-    +filter_mesh=true +texture_mesh=true \
-    +n_binary_steps=8
+    meshing.model_path=$CHECKPOINT_PATH \
+    output_dir=$OUTPUT_DIR
 
     # dataset.view_sampler.index_path=assets/dl3dv_start_0_distance_10_ctx_2v_tgt_4v.json \
     # model.encoder.grid_sample_disable_cudnn=true \
-
-
-# python -m src.main +experiment=dl3dv \
-#     wandb.mode=disabled \
-#     wandb.name=gof_depthsplat \
-#     dataset.test_chunk_interval=1 \
-#     checkpointing.pretrained_model=$MODEL_DIR/checkpoints/epoch_0-step_20000.ckpt \
-#     mode=test \
-#     dataset/view_sampler=evaluation \
-#     test.compute_scores=true \
-#     wandb.mode=disabled \
-    
-#     # train.viewer=true
-#     # checkpointing.resume=true \

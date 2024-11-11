@@ -35,7 +35,7 @@ dataset:
   sample_more_highres: false
   use_decoupled_appearance: true
 
-testing_iterations: [5000, 10000, 15000, 20000, 25000, 30000]
+testing_iterations: [1, 5000, 10000, 15000, 20000, 25000, 30000]
 saving_iterations: [1, 10000, 15000, 20000, 30000]
 checkpoint_iterations: []
 

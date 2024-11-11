@@ -2,7 +2,7 @@
 
 ### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
 ### Note: --gres=gpu:x should equal to ntasks-per-node
-#SBATCH --job-name=trainjob_scratch
+#SBATCH --job-name=srun_train
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 ########SBATCH --ntasks=2              # total number of tasks (CPU cores)
 #SBATCH --ntasks-per-node=2
@@ -67,7 +67,7 @@ nvcc --version
 python -m src.main +experiment=re10k \
     data_loader.train.batch_size=1 \
     dataset.test_chunk_interval=10 \
-    trainer.max_steps=150000 \
+    trainer.max_steps=100000 \
     train.no_log_projections=true \
     model.encoder.upsample_factor=8 \
     model.encoder.lowest_feature_resolution=8 \
@@ -75,11 +75,10 @@ python -m src.main +experiment=re10k \
     model.encoder.feature_upsampler_channels=64 \
     model.encoder.return_depth=true \
     optimizer.disable_depth_predictor_optimization=false \
-    loss.depth_normal_consistency.weight=0.1 \
     checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
     wandb.mode=disabled \
     wandb.project=depthsplat \
-    wandb.name=deneme
+    wandb.name=test_smoothness
     # wandb.mode=disabled
     # checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
     # checkpointing.pretrained_monodepth=pretrained/depth_anything_v2_vits.pth \

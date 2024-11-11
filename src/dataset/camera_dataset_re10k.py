@@ -8,6 +8,7 @@ from jaxtyping import Float, UInt8
 from torch import Tensor
 from PIL import Image
 from io import BytesIO
+import json
 
 from .dataset import DatasetCfgCommon
 from .dataset_re10k import DatasetRE10k
@@ -15,6 +16,7 @@ from .types import Stage
 from .view_sampler import ViewSampler
 from .camera import Camera
 from .shims.crop_shim import rescale_and_crop
+from ..geometry.projection import get_fov
 from src.logging import cyan
 
 
@@ -64,7 +66,6 @@ class CameraDatasetRE10k(IterableDataset):
         self.to_tensor = tf.ToTensor()
 
         assert stage == "test", "Currently only testing is supported for mesh datasets"
-
         print(cyan(f"Dataset is prepared for Finetuning: {self.cfg.is_finetuning}"))
 
         if cfg.near != -1:
@@ -80,12 +81,13 @@ class CameraDatasetRE10k(IterableDataset):
                 [path for path in root.iterdir() if path.suffix == ".torch"]
             )
             self.chunks.extend(root_chunks)
-     
+
         if len(cfg.scene_ids) == 0:
             self.scene_ids = list(self.view_sampler.index.keys())
         else:
             self.scene_ids = cfg.scene_ids
-
+        
+        self.chunks = [self.index[scene_id] for scene_id in self.scene_ids]
 
     def __iter__(self):
 
@@ -138,6 +140,11 @@ class CameraDatasetRE10k(IterableDataset):
                     # Skip because the example doesn't have enough frames.
                     continue
 
+                # Skip the example if the field of view is too wide.
+                if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
+                    print(f"Skipping {scene} because the field of view is too wide.")
+                    continue
+
                 # Load the images.
 
                 images = [sample['images'][index] for index in task_indices]
@@ -147,6 +154,20 @@ class CameraDatasetRE10k(IterableDataset):
                 extrinsics = extrinsics[task_indices].to(images.device)
 
                 raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
+
+                # Skip the example if the images don't have the right shape.
+                if self.cfg.highres:
+                    expected_shape = (3, 720, 1280)
+                else:
+                    expected_shape = (3, 360, 640)
+
+                image_invalid = images.shape[1:] != expected_shape
+                if self.cfg.skip_bad_shape and image_invalid:
+                    print(
+                        f"Skipped bad example {scene}. Context shape was "
+                        f"{images.shape[1:]} but expected {expected_shape}."
+                    )
+                    continue
 
                 images, intrinsics = rescale_and_crop(
                     images, 
@@ -206,3 +227,22 @@ class CameraDatasetRE10k(IterableDataset):
         if self.stage == "val":
             return "test"
         return self.stage
+
+    @property
+    def index(self):
+        merged_index = {}
+        data_stages = [self.data_stage]
+
+        for data_stage in data_stages:
+            for i, root in enumerate(self.cfg.roots):
+                # Load the root's index.
+                with (root / data_stage / "index.json").open("r") as f:
+                    index = json.load(f)
+                index = {k: Path(root / data_stage / v) for k, v in index.items()}
+
+                # The constituent datasets should have unique keys.
+                assert not (set(merged_index.keys()) & set(index.keys()))
+
+                # Merge the root's index into the main index.
+                merged_index = {**merged_index, **index}
+        return merged_index

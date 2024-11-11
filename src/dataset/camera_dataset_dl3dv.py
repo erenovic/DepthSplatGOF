@@ -73,7 +73,6 @@ class CameraDatasetDL3DV(IterableDataset):
         self.to_tensor = tf.ToTensor()
 
         assert stage == "test", "Currently only testing is supported for mesh datasets"
-
         print(cyan(f"Dataset is prepared for Finetuning: {self.cfg.is_finetuning}"))
 
         if cfg.near != -1:
@@ -127,6 +126,8 @@ class CameraDatasetDL3DV(IterableDataset):
                         scene,
                         extrinsics,
                         intrinsics,
+                        min_context_views=self.cfg.min_views,
+                        max_context_views=self.cfg.max_views
                     )
                     context_indices = (
                         context_indices.sort()[0]
@@ -175,22 +176,21 @@ class CameraDatasetDL3DV(IterableDataset):
                 # Skip the example if the images don't have the right shape.
                 expected_shape = tuple([3, *self.cfg.ori_image_shape])  # (3, 270, 480) or (3, 540, 960)
 
-                images_invalid = images.shape[1:] != expected_shape
+                image_invalid = images.shape[1:] != expected_shape
 
-                if self.cfg.skip_bad_shape and (images_invalid):
+                if self.cfg.skip_bad_shape and image_invalid:
                     print(
-                        f"Skipped bad example {sample['key']}. Context shape was "
-                        f"{images.shape}, target shape was "
-                        f"{images.shape}, and expected shape was {expected_shape}"
+                        f"Skipped bad example {scene}. Context shape was "
+                        f"{images.shape[1:]} but expected {expected_shape}."
                     )
                     continue
 
                 # check the extrinsics
                 if any(torch.isnan(torch.det(extrinsics[task_indices][:, :3, :3]))):
-                    # print('invalid extrinsics')
+                    print('invalid extrinsics')
                     continue
                 if not torch.allclose(torch.det(extrinsics[task_indices][:, :3, :3]), torch.det(extrinsics[target_indices][:, :3, :3]).new_tensor(1)):
-                    # print('invalid extrinsics')
+                    print('invalid extrinsics')
                     continue
 
                 intrinsics = intrinsics[task_indices].to(images.device)

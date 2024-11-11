@@ -186,7 +186,9 @@ if __name__ == "__main__":
                 context_view_ids = index[index_scene_id]["context"]
                 target_view_ids = index[index_scene_id]["target"]
                 break
-
+        
+        print(cyan(f"Context view ids: {context_view_ids}"))
+    
         # Find the estimated mesh path
         estimated_mesh_path = scene_dir / "mesh_binary_search_7.ply"
 

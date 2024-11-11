@@ -120,7 +120,7 @@ def get_frustum_mask(
     z = z[:, 0, :]
 
     masks = (u >= 0) & (u <= W-1) & (v >= 0) & (v <= H-1) & (z > 0)
-    return np.all(masks, axis=0)
+    return np.any(masks, axis=0)
 
 
 def get_observed_points(

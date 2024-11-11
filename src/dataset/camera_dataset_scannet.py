@@ -68,7 +68,6 @@ class CameraDatasetScannet(IterableDataset):
         self.scene_ids = cfg.scene_ids
 
         assert stage == "test", "Currently only testing is supported for mesh datasets"
-
         print(cyan(f"Dataset is prepared for Finetuning: {self.cfg.is_finetuning}"))
 
         if cfg.near != -1:
@@ -136,8 +135,13 @@ class CameraDatasetScannet(IterableDataset):
                         continue
 
                     if self.cfg.is_finetuning:
-                        # If we are finetuning, pick all cameras
-                        task_indices = torch.arange(len(extrinsics)).tolist()
+                        # Otherwise we are doing mesh extraction
+                        task_indices = [
+                            idx for idx in range(
+                                context_indices.min().item(), 
+                                context_indices.max().item()+1
+                            )
+                        ]
                     else:
                         # Otherwise we are doing mesh extraction
                         task_indices = [
@@ -207,10 +211,15 @@ class CameraDatasetScannet(IterableDataset):
                 
                 task_cameras.append(cam)
 
-                yield ctxt_cameras, tgt_cameras, task_cameras
+            yield ctxt_cameras, tgt_cameras, task_cameras
 
     @classmethod
-    def convert_poses(cls, scan_dir: Path, img_shape: tuple[int, int], depth_shape: tuple[int, int]):
+    def convert_poses(
+        cls, 
+        scan_dir: Path, 
+        img_shape: tuple[int, int] = (1, 1), 
+        depth_shape: tuple[int, int] = (1, 1)
+    ):
         poses_dir = scan_dir / "data" / "pose"
         poses_files = sorted(poses_dir.glob("*.*"), key=cls.get_order)
         b = len(poses_files)

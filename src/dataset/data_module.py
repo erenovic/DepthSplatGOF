@@ -128,27 +128,3 @@ class DataModule(LightningDataModule):
             persistent_workers=self.get_persistent(self.data_loader_cfg.test),
             shuffle=False,
         )
-    
-
-def get_dataloader(dataset: IterableDataset, test_loader_cfg: DataLoaderStageCfg) -> DataLoader:
-    return DataLoader(
-        dataset, 
-        batch_size=test_loader_cfg.batch_size, 
-        num_workers=test_loader_cfg.num_workers,
-        generator=get_generator(test_loader_cfg),
-        worker_init_fn=worker_init_fn,
-        persistent_workers=get_persistent(test_loader_cfg),
-        shuffle=False
-    )
-
-
-def get_generator(loader_cfg: DataLoaderStageCfg) -> torch.Generator | None:
-        if loader_cfg.seed is None:
-            return None
-        generator = Generator()
-        generator.manual_seed(loader_cfg.seed)
-        return generator
-
-
-def get_persistent(loader_cfg: DataLoaderStageCfg) -> bool | None:
-        return None if loader_cfg.num_workers == 0 else loader_cfg.persistent_workers

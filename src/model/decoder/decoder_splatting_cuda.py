@@ -119,7 +119,6 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
             mode=mode,
         )
         return rearrange(result, "(b v) h w -> b v h w", b=b, v=v)
-    
 
     def render_from_cameras(self, gaussians: Gaussians, cameras: list[Camera]) -> DecoderOutput:
         extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)

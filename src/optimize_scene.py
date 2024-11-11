@@ -26,13 +26,13 @@ with install_import_hook(
     from src.dataset.camera import patch_shim
     from src.gof_binding.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.dataset import get_dataset
-    from src.dataset.data_module import get_dataloader
     from src.misc.LocalLogger import LocalLogger
     from src.gof_binding.load_save_utils import load_model
     from src.gof_binding.scene.gaussian_model import GaussianModel, fetchPly
     from src.gof_binding.training import training
     from src.dataset.camera import calculate_cameras_extent
     from src.model.types import Gaussians
+    from src.extract_mesh import save_model_depth_and_normal
 
 
 @hydra.main(
@@ -62,9 +62,12 @@ def optimize_scene(cfg_dict: DictConfig):
     ####### Get the encoder #####################
     if finetuning_cfg.model_path:
         print(cyan(f"Loading model from {finetuning_cfg.model_path}..."))
-        encoder = load_model(
+        loaded_model = load_model(
             Path(finetuning_cfg.model_path), 
-            cfg, load_decoder=False)["encoder"]
+            cfg, load_decoder=True
+        )
+        encoder = loaded_model["encoder"]
+        decoder = loaded_model["decoder"]
 
         base_dir = Path(finetuning_cfg.model_path).parent.parent
         method_prefix = "finetune_model"
@@ -85,9 +88,12 @@ def optimize_scene(cfg_dict: DictConfig):
     ####### Get the dataset #####################
     dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
-    for (ctxt_cameras, optimization_cameras) in dataset:
+    for (ctxt_cameras, tgt_cameras, optimization_cameras) in dataset:
         ctxt_cameras = patch_shim(
             ctxt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
+        )
+        tgt_cameras = patch_shim(
+            tgt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
         optimization_cameras = patch_shim(
             optimization_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
@@ -113,10 +119,26 @@ def optimize_scene(cfg_dict: DictConfig):
         ####### Initialize the gaussians ######################
         if finetuning_cfg.model_path:
             print(cyan("Using generalizable initialization..."))
-            gaussians, _ = encoder.get_gaussians_from_camera(ctxt_cameras)
+            gaussians, visualization_dump = encoder.get_gaussians_from_camera(ctxt_cameras)
             sh_degree = int(np.sqrt(gaussians.harmonics.shape[-1]) - 1)
             gaussian_model.load_from_gaussians(gaussians, spatial_lr_scale=cameras_extent)
             gaussian_model.active_sh_degree = sh_degree
+
+            model_output_dir = save_dir / "depth_and_normal"
+            makedirs(model_output_dir, exist_ok=True)
+
+            save_model_depth_and_normal(
+                decoder=decoder,
+                gaussians=gaussians,
+                visualization_dump=visualization_dump,
+                ctxt_cameras=ctxt_cameras,
+                tgt_cameras=tgt_cameras,
+                save_dir=model_output_dir
+            )
+
+            del encoder
+            del decoder
+            torch.cuda.empty_cache()
 
             marching_tetrahedra_with_binary_search(
                 save_dir / "mesh_before_optim",
@@ -168,25 +190,17 @@ def optimize_scene(cfg_dict: DictConfig):
         # print("Active number of Gaussians at initialization:", num_gaussians)
 
         ####### Optimize the scene ######################
-        try:
-            optimized_gaussians = training(
-                finetuning_cfg,
-                gaussian_model, 
-                optimization_cameras,
-                background,
-                cameras_extent=cameras_extent,
-                save_dir=save_dir,
-                logger=logger,
-                is_save_images=True,
-                first_iter=first_iter,
-            )
-        except Exception as e:
-            print(
-                cyan(f"Optimization failed for scene {scene}. Skipping...")
-            )
-            print(e)
-            shutil.rmtree(save_dir, ignore_errors=True)
-            continue
+        optimized_gaussians = training(
+            finetuning_cfg,
+            gaussian_model, 
+            optimization_cameras,
+            background,
+            cameras_extent=cameras_extent,
+            save_dir=save_dir,
+            logger=logger,
+            is_save_images=True,
+            first_iter=first_iter,
+        )
 
         optimized_gaussians = Gaussians(
             optimized_gaussians.get_xyz.unsqueeze(0),

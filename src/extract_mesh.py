@@ -194,6 +194,13 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
                 device=torch.device("cuda")
             )
 
+        # ####### Computer filter 3D and apply it on scales and opacities ########
+        # gaussians.compute_filter_3D(mesh_cameras)
+        # filtered_opacities = gaussians.get_opacity_with_3D_filter
+        # filtered_scales = gaussians.get_scaling_with_3D_filter
+        # gaussians.opacities = filtered_opacities
+        # gaussians.scales = filtered_scales
+
         num_gaussians = (
             gaussians.mask.sum().item()
             if gaussians.mask is not None

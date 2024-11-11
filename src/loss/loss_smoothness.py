@@ -17,6 +17,7 @@ class LossSmoothnessCfg:
     warmup_steps: int
     has_weight_schedule: bool
     
+    
 @dataclass
 class LossSmoothnessCfgWrapper:
     smoothness: LossSmoothnessCfg

@@ -1,13 +1,10 @@
 from dataclasses import dataclass
 
 import torch
-from einops import rearrange
 from jaxtyping import Float
-from lpips import LPIPS
 from torch import Tensor
 
 from ..dataset.types import BatchedExample
-from ..misc.nn_module_tools import convert_to_buffer
 from ..model.decoder.decoder import DecoderOutput
 from ..model.types import Gaussians
 from .loss import Loss
@@ -43,6 +40,7 @@ class LossSmoothness(
     def forward(
         self,
         prediction: DecoderOutput,
+        depth: Tensor,
         batch: BatchedExample,
         gaussians: Gaussians,
         global_step: int,
@@ -58,9 +56,9 @@ class LossSmoothness(
         else:
             weight = self.cfg.weight
 
-        disparity_min = 1. / batch["target"]["far"][..., None, None]
-        disparity_max = 1. / batch["target"]["near"][..., None, None]
-        disparity = 1. / (prediction.depth + 1e-6)
+        disparity_min = 1. / batch["context"]["far"][..., None, None]
+        disparity_max = 1. / batch["context"]["near"][..., None, None]
+        disparity = 1. / (depth + 1e-6)
 
         disparity_sigmoid = (disparity - disparity_min) / (disparity_max - disparity_min)
 
@@ -71,7 +69,7 @@ class LossSmoothness(
         grad_disp_x = torch.abs(disparity_sigmoid[:, :, :, :-1] - disparity_sigmoid[:, :, :, 1:])
         grad_disp_y = torch.abs(disparity_sigmoid[:, :, :-1, :] - disparity_sigmoid[:, :, 1:, :])
 
-        image = batch["target"]["image"]
+        image = batch["context"]["image"]
 
         # grad_img_x: (B, V, H, W-1), grad_img_y: (B, V, H-1, W)
         grad_img_x = torch.mean(torch.abs(image[:, :, :, :, :-1] - image[:, :, :, :, 1:]), 2)
@@ -79,5 +77,5 @@ class LossSmoothness(
 
         grad_disp_x *= torch.exp(-grad_img_x)
         grad_disp_y *= torch.exp(-grad_img_y)
-        
+
         return weight * (grad_disp_x.mean() + grad_disp_y.mean())

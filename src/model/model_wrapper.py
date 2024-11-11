@@ -201,6 +201,9 @@ class ModelWrapper(LightningModule):
             # split
             batch_size = batch["target"]["extrinsics"].size(0)
             # order: intermediate depth, final depth
+
+            pred_depths_intermediate = pred_depths[:-batch_size]
+
             output_intermediate = DecoderOutput(
                 color=output_all.color[:-batch_size],
                 depth=(
@@ -224,6 +227,9 @@ class ModelWrapper(LightningModule):
                     else None
                 ),
             )
+
+            pred_depths = pred_depths[-batch_size:]
+
             output = DecoderOutput(
                 color=output_all.color[-batch_size:],
                 depth=(
@@ -275,7 +281,7 @@ class ModelWrapper(LightningModule):
 
         for loss_fn in self.losses:
             if loss_fn.name == "mse":
-                loss = loss_fn.forward(
+                loss: Tensor = loss_fn.forward(
                     output,
                     batch,
                     gaussians,
@@ -285,16 +291,26 @@ class ModelWrapper(LightningModule):
                     valid_depth_mask=valid_depth_mask,
                 )
             elif loss_fn.name == "depth_normal_consistency":
-                loss = loss_fn.forward(
+                loss: Tensor = loss_fn.forward(
                     output,
+                    pred_depths,
                     batch,
                     gaussians,
                     self.global_step,
                     scale_invariant=self.decoder.cfg.scale_invariant,
                     valid_depth_mask=valid_depth_mask,
                 )
+            elif loss_fn.name == "smoothness":
+                loss: Tensor = loss_fn.forward(
+                    output,
+                    pred_depths,
+                    batch,
+                    gaussians,
+                    self.global_step,
+                    valid_depth_mask=valid_depth_mask,
+                )
             else:
-                loss = loss_fn.forward(
+                loss: Tensor = loss_fn.forward(
                     output,
                     batch,
                     gaussians,
@@ -304,8 +320,8 @@ class ModelWrapper(LightningModule):
             self.log(f"loss/{loss_fn.name}", loss)
             total_loss = total_loss + loss
 
-            if batch_idx % self.train_cfg.print_log_every_n_steps == 0:
-                self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
+            # if (batch_idx % self.train_cfg.print_log_every_n_steps == 0) and loss.requires_grad:
+            #     self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
 
         # color loss on intermediate output
         if supervise_intermediate_depth:
@@ -315,6 +331,9 @@ class ModelWrapper(LightningModule):
                     num_intermediate = output_intermediate.color.size(0) // batch_size
                     intermediate_loss = 0
                     for i in range(num_intermediate):
+                        curr_pred_depths_intermediate = pred_depths_intermediate[
+                            (batch_size * i) : (batch_size * (i + 1))
+                        ]
                         curr_output = DecoderOutput(
                             color=output_intermediate.color[
                                 (batch_size * i) : (batch_size * (i + 1))
@@ -339,6 +358,25 @@ class ModelWrapper(LightningModule):
                                 self.global_step,
                                 l1_loss=self.train_cfg.l1_loss,
                                 clamp_large_error=self.train_cfg.train_ignore_large_loss,
+                                valid_depth_mask=valid_depth_mask,
+                            )
+                        elif loss_fn.name == "depth_normal_consistency":
+                            loss: Tensor = loss_fn.forward(
+                                curr_output,
+                                curr_pred_depths_intermediate,
+                                batch,
+                                gaussians,
+                                self.global_step,
+                                scale_invariant=self.decoder.cfg.scale_invariant,
+                                valid_depth_mask=valid_depth_mask,
+                            )
+                        elif loss_fn.name == "smoothness":
+                            loss: Tensor = loss_fn.forward(
+                                curr_output,
+                                curr_pred_depths_intermediate,
+                                batch,
+                                gaussians,
+                                self.global_step,
                                 valid_depth_mask=valid_depth_mask,
                             )
                         else:
@@ -366,12 +404,22 @@ class ModelWrapper(LightningModule):
                             valid_depth_mask=valid_depth_mask,
                         )
                     elif loss_fn.name == "depth_normal_consistency":
-                        loss = loss_fn.forward(
+                        loss: Tensor = loss_fn.forward(
                             output_intermediate,
+                            pred_depths_intermediate,
                             batch,
                             gaussians,
                             self.global_step,
                             scale_invariant=self.decoder.cfg.scale_invariant,
+                            valid_depth_mask=valid_depth_mask,
+                        )
+                    elif loss_fn.name == "smoothness":
+                        loss: Tensor = loss_fn.forward(
+                            output_intermediate,
+                            pred_depths_intermediate,
+                            batch,
+                            gaussians,
+                            self.global_step,
                             valid_depth_mask=valid_depth_mask,
                         )
                     else:

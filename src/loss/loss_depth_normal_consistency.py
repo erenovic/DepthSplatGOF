@@ -127,6 +127,7 @@ class LossDepthNormalConsistency(
     def forward(
         self,
         prediction: DecoderOutput,
+        depth: Tensor,
         batch: BatchedExample,
         gaussians: Gaussians,
         global_step: int,

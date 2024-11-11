@@ -51,9 +51,6 @@ echo "----> STARTING MESHING"
 #################################################################
 #################################################################
 
-# Declare an associative array
-declare -A INDEX_PATHS
-
 # Add key-value pairs
 INDEX_PATHS["2"]="assets/evaluation_index_scannet_nctxt2.json"
 INDEX_PATHS["4"]="assets/evaluation_index_scannet_nctxt4.json"
@@ -72,6 +69,7 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=scannet \
     mode=test \
     dataset.name=camera_scannet \
     dataset.scene_ids=[] \
+    dataset.image_shape=[512,512] \
     dataset/view_sampler=evaluation \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
     dataset.view_sampler.index_path=$INDEX_PATH \

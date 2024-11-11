@@ -17,6 +17,7 @@ class LossDepthDistortionCfg:
     warmup_steps: int
     has_weight_schedule: bool
     
+    
 @dataclass
 class LossDepthDistortionCfgWrapper:
     depth_distortion: LossDepthDistortionCfg

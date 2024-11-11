@@ -17,6 +17,8 @@ from .types import Stage
 from .view_sampler import ViewSampler
 from .camera import Camera
 from .shims.crop_shim import rescale_and_crop
+
+from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan
 
 
@@ -31,7 +33,12 @@ class CameraDatasetScannetCfg(DatasetCfgCommon):
     test_len: int
     test_chunk_interval: int
     # test_times_per_scene: int
+    
     scene_ids: list[str]
+    pose_dist_min: float
+    pose_dist_max: float
+    t_norm_threshold: float
+
     skip_bad_shape: bool = True
     near: float = -1.0
     far: float = -1.0
@@ -122,6 +129,8 @@ class CameraDatasetScannet(IterableDataset):
                         extrinsics,
                         intrinsics,
                     )
+                    context_indices = context_indices.tolist()
+                    target_indices = target_indices.tolist()
 
                     # Check if context or target extrinsics have any infinite value
                     # Some samples have missing data, we skip those
@@ -133,23 +142,19 @@ class CameraDatasetScannet(IterableDataset):
                         continue
                     if torch.isnan(extrinsics[target_indices]).any():
                         continue
+                    
+                    # Apply adaptive choice for cameras
+                    combined_measure, _, t_measure = pose_distance(
+                        extrinsics[context_indices], extrinsics
+                    )
 
-                    if self.cfg.is_finetuning:
-                        # Otherwise we are doing mesh extraction
-                        task_indices = [
-                            idx for idx in range(
-                                context_indices.min().item(), 
-                                context_indices.max().item()+1
-                            )
-                        ]
-                    else:
-                        # Otherwise we are doing mesh extraction
-                        task_indices = [
-                            idx for idx in range(
-                                context_indices.min().item(), 
-                                context_indices.max().item()+1
-                            )
-                        ]
+                    mask = (
+                        (combined_measure >= self.cfg.pose_dist_min) & 
+                        (combined_measure <= self.cfg.pose_dist_max) &
+                        (t_measure >= self.cfg.t_norm_threshold)
+                    )
+                    mask = torch.all(mask, dim=0)
+                    task_indices = torch.where(mask)[0].tolist()
 
                     break
 
@@ -158,7 +163,8 @@ class CameraDatasetScannet(IterableDataset):
                     continue
 
             # Load the images.
-            images = [image_paths[index] for index in task_indices]
+            all_indices = list(set(task_indices + context_indices + target_indices))
+            images = [image_paths[index] for index in all_indices]
             images = self.convert_images(images).to(torch.device("cuda"))
 
             raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
@@ -171,8 +177,8 @@ class CameraDatasetScannet(IterableDataset):
             # target_depths = self.convert_images(target_depths).squeeze(1) / 1000.
             # target_depths[target_depths > 3.0] = 0.
 
-            intrinsics = intrinsics[task_indices].to(images.device)
-            extrinsics = extrinsics[task_indices].to(images.device)
+            intrinsics = intrinsics[all_indices].to(images.device)
+            extrinsics = extrinsics[all_indices].to(images.device)
 
             images, intrinsics = rescale_and_crop(
                 images, 
@@ -188,19 +194,18 @@ class CameraDatasetScannet(IterableDataset):
             near = torch.Tensor([self.near]).to(images.device)
             far = torch.Tensor([self.far]).to(images.device)
 
-            for camera_index in task_indices:
-                index = camera_index - min(task_indices)
-                
+            for order, camera_index in enumerate(all_indices):
+
                 cam = Camera(
                     colmap_id=f"{camera_index:04d}",
                     image_name=f"{scene}_{camera_index:04d}",
                     uid=camera_index,
                     near=near, far=far,
                     data_device=images.device,
-                    image=images[index],
-                    raw_image_shape=raw_image_shapes[index],
-                    extrinsics=extrinsics[index],
-                    intrinsics=intrinsics[index],
+                    image=images[order],
+                    raw_image_shape=raw_image_shapes[order],
+                    extrinsics=extrinsics[order],
+                    intrinsics=intrinsics[order],
                     gt_alpha_mask=None
                 ).to(images.device)
 

@@ -49,14 +49,23 @@ class ViewSamplerEvaluation(ViewSampler[ViewSamplerEvaluationCfg]):
         device: torch.device = torch.device("cpu"),
         **kwargs,
     ) -> tuple[
-        Int64[Tensor, " context_view"],  # indices for context views
-        Int64[Tensor, " target_view"],  # indices for target views
+        Int64[Tensor, " context_view"] | list[str],  # indices for context views
+        Int64[Tensor, " target_view"] | list[str],  # indices for target views
     ]:
         entry = self.index.get(scene)
         if entry is None:
             raise ValueError(f"No indices available for scene {scene}.")
-        context_indices = torch.tensor(entry.context, dtype=torch.int64, device=device)
-        target_indices = torch.tensor(entry.target, dtype=torch.int64, device=device)
+        
+        # Return a list (for Scannet++) if the context and target are not
+        # integers. For Scannet++ and Scannet, the indices are the file names
+        # because they are not ordered and not starting from 0.
+        try:
+            context_indices = torch.tensor(entry.context, dtype=torch.int64, device=device)
+            target_indices = torch.tensor(entry.target, dtype=torch.int64, device=device)
+        except ValueError:
+            context_indices = list(entry.context)
+            target_indices = list(entry.target)
+
         return context_indices, target_indices
 
     @property

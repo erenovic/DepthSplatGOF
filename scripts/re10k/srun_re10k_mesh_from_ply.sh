@@ -2,7 +2,7 @@
 
 ### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
 ### Note: --gres=gpu:x should equal to ntasks-per-node
-#SBATCH --job-name=scannetpp_mesh
+#SBATCH --job-name=re10k_mesh_from_ply
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 ########SBATCH --ntasks=2              # total number of tasks (CPU cores)
 #SBATCH --ntasks-per-node=2
@@ -48,27 +48,18 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-# Declare an associative array
-declare -A INDEX_PATHS
-
-# Add key-value pairs
-INDEX_PATHS["2"]="assets/evaluation_index_scannetpp_nctxt2.json"
-INDEX_PATHS["4"]="assets/evaluation_index_scannetpp_nctxt4.json"
-INDEX_PATHS["6"]="assets/evaluation_index_scannetpp_nctxt6.json"
-
-MODEL_DIR=outputs/2024-11-08/15-37-16
-CHECKPOINT_PATH=$MODEL_DIR/checkpoints/epoch_0-step_20000.ckpt
+MODEL_DIR=outputs/2024-11-01/18-22-37
+OUTPUT_DIR=$MODEL_DIR/mesh
+INDEX_PATH=assets/evaluation_index_re10k.json
 N_CTXT_VIEWS=2
-
-OUTPUT_DIR=$MODEL_DIR/scannetpp_mesh/nctxt$N_CTXT_VIEWS
-INDEX_PATH=${INDEX_PATHS[$N_CTXT_VIEWS]}
+ITERATION=70000
 
 # evaluate on re10k
-CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=scannetpp \
+CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=re10k \
     wandb.mode=disabled \
     mode=test \
-    dataset.name=camera_scannetpp \
-    dataset.scene_ids=[] \
+    dataset.name=camera_re10k \
+    dataset.scene_ids=["bac90b67024759ee"] \
     dataset/view_sampler=evaluation \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
     dataset.view_sampler.index_path=$INDEX_PATH \
@@ -76,8 +67,7 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=scannetpp \
     model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
-    meshing.model_path=$CHECKPOINT_PATH \
-    output_dir=$OUTPUT_DIR
-
-    # dataset.view_sampler.index_path=assets/dl3dv_start_0_distance_10_ctx_2v_tgt_4v.json \
-    # model.encoder.grid_sample_disable_cudnn=true \
+    meshing.ply_path=output/finetune_base/iter_0/bac90b67024759ee/ply/gaussians_30000.ply
+    # output_dir=output/init_from_model
+    # train.viewer=true
+    # checkpointing.resume=true \

@@ -11,7 +11,7 @@
 #SBATCH --mem-per-cpu=10g
 #SBATCH --gres=gpumem:24g        # gpu per node
 ##SBATCH --constraint=rtx_4090
-#SBATCH --time=48:00:00
+#SBATCH --time=96:00:00
 
 #SBATCH --output=./slurm_files/%x-%j.out
 #SBATCH --error=./slurm_files/%x-%j.err
@@ -60,7 +60,7 @@ srun --gpus=4 --gres=gpumem:24g --cpus-per-task=3 --mem-per-cpu=10g --ntasks=4 \
     python -m src.main +experiment=re10k \
         data_loader.train.batch_size=3 \
         dataset.test_chunk_interval=10 \
-        trainer.max_steps=100000 \
+        trainer.max_steps=300000 \
         train.no_log_projections=true \
         model.encoder.upsample_factor=8 \
         model.encoder.lowest_feature_resolution=8 \
@@ -70,7 +70,9 @@ srun --gpus=4 --gres=gpumem:24g --cpus-per-task=3 --mem-per-cpu=10g --ntasks=4 \
         optimizer.disable_depth_predictor_optimization=false \
         checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
         wandb.project=depthsplat \
-        wandb.name=wo_smoothness_low_lr
+        wandb.name=smoothness_full
+
+        # checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
         # output_dir=outputs/2024-10-31/03-28-54
         # checkpointing.pretrained_model=outputs/2024-10-31/03-28-54/checkpoints/epoch_1-step_30000.ckpt \
         # checkpointing.resume=true \

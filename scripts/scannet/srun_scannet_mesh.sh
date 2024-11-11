@@ -35,7 +35,6 @@ export CUDA_LAUNCH_BLOCKING=1
 export TYPE_CHECKING=1
 
 #################################################################
-echo "STARTING THE TRAINING"
 echo "Running on $(hostname)"
 echo "Submitting the job from directory: $SLURM_SUBMIT_DIR"
 echo "Home directory: $HOME"
@@ -43,10 +42,17 @@ echo "Using conda environment: $CONDA_PREFIX"
 echo "Current working directory: $PWD"
 echo "Current node: $SLURM_NODELIST"
 echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
-#################################################################
-#################################################################
+
 python --version
 nvcc --version
+
+echo ""
+echo "----> STARTING MESHING"
+#################################################################
+#################################################################
+
+# Declare an associative array
+declare -A INDEX_PATHS
 
 # Add key-value pairs
 INDEX_PATHS["2"]="assets/evaluation_index_scannet_nctxt2.json"
@@ -75,6 +81,3 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=scannet \
     model.encoder.feature_upsampler_channels=64 \
     meshing.model_path=$CHECKPOINT_PATH \
     output_dir=$OUTPUT_DIR
-
-    # dataset.view_sampler.index_path=assets/dl3dv_start_0_distance_10_ctx_2v_tgt_4v.json \
-    # model.encoder.grid_sample_disable_cudnn=true \

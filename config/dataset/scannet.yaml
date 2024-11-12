@@ -14,11 +14,15 @@ baseline_epsilon: 1e-3
 max_fov: 100.0
 
 skip_bad_shape: true
-near: -1.
-far: -1.
+near: 0.5
+far: 10.0
 baseline_scale_bounds: true
 shuffle_val: true
 test_len: -1
 test_chunk_interval: 1
 use_index_to_load_chunk: false
 # test_times_per_scene: 1
+
+t_norm_threshold: 0.01
+pose_dist_max: 0.325
+pose_dist_min: 0.0

@@ -38,7 +38,7 @@ dataset:
   image_shape: [256, 256]
   roots: [datasets/dtu]
   near: 0.5
-  far: 100.
+  far: 10.8
   baseline_scale_bounds: false
   make_baseline_1: false
   train_times_per_scene: 1

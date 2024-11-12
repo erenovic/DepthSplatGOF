@@ -50,7 +50,7 @@ class LossSmoothness(
         
         # Before the specified step, don't apply the loss.
         if global_step < self.cfg.apply_after_step:
-            return torch.tensor(0, dtype=torch.float32, device=prediction.depth.device)
+            return torch.tensor(0, dtype=torch.float32, device=depth.device)
         
         if self.cfg.has_weight_schedule:
             weight = self.loss_weight(global_step)

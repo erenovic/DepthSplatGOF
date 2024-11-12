@@ -68,10 +68,11 @@ srun --gpus=4 --gres=gpumem:24g --cpus-per-task=3 --mem-per-cpu=10g --ntasks=4 \
         model.encoder.feature_upsampler_channels=64 \
         model.encoder.return_depth=true \
         optimizer.disable_depth_predictor_optimization=false \
-        checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
+        checkpointing.load=outputs/2024-11-11/11-28-41/checkpoints/epoch_4-step_100000.ckpt \
         wandb.project=depthsplat \
-        wandb.name=smoothness_full
+        wandb.name=smoothness_w_depth_normal
 
+        # checkpointing.load=outputs/2024-11-11/11-28-41/checkpoints/epoch_4-step_100000.ckpt \
         # checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
         # output_dir=outputs/2024-10-31/03-28-54
         # checkpointing.pretrained_model=outputs/2024-10-31/03-28-54/checkpoints/epoch_1-step_30000.ckpt \

@@ -1,38 +1,7 @@
 #!/bin/bash
 
-### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
-### Note: --gres=gpu:x should equal to ntasks-per-node
-#SBATCH --job-name=scannet_mesh
-#SBATCH --nodes=1               # should match with trainer.num_nodes
-########SBATCH --ntasks=2              # total number of tasks (CPU cores)
-#SBATCH --ntasks-per-node=2
-##SBATCH --gpus-per-node=2
-#SBATCH --gpus=rtx_4090:2
-########SBATCH --cpus-per-task=3
-#SBATCH --ntasks=2
-#SBATCH --cpus-per-task=10
-#SBATCH --mem-per-cpu=10g
-#SBATCH --gres=gpumem:24g        # gpu per node
-##SBATCH --constraint=rtx_4090
-#SBATCH --time=24:00:00
-
-#SBATCH --output=./slurm_files/%x-%j.out
-#SBATCH --error=./slurm_files/%x-%j.err
-
-#SBATCH --mail-type=all
-#SBATCH --mail-user=ecetin@student.ethz.ch
-
-# Initialize conda
-eval "$(conda shell.bash hook)"
-
-# Activate your conda environment
-module load eth_proxy
-conda activate gensplat
-
-export HYDRA_FULL_ERROR=1
-export TORCH_USE_CUDA_DSA=1
-export CUDA_LAUNCH_BLOCKING=1
-export TYPE_CHECKING=1
+# Run set_env_vars.sh to set variables
+source ./scripts/scannet/set_env_vars.sh
 
 #################################################################
 echo "Running on $(hostname)"
@@ -50,18 +19,6 @@ echo ""
 echo "----> STARTING MESHING"
 #################################################################
 #################################################################
-
-# Add key-value pairs
-INDEX_PATHS["2"]="assets/evaluation_index_scannet_nctxt2.json"
-INDEX_PATHS["4"]="assets/evaluation_index_scannet_nctxt4.json"
-INDEX_PATHS["6"]="assets/evaluation_index_scannet_nctxt6.json"
-
-MODEL_DIR=outputs/2024-11-09/13-58-40
-CHECKPOINT_PATH=$MODEL_DIR/checkpoints/epoch_1-step_30000.ckpt
-N_CTXT_VIEWS=2
-
-OUTPUT_DIR=$MODEL_DIR/scannet_mesh/nctxt$N_CTXT_VIEWS
-INDEX_PATH=${INDEX_PATHS[$N_CTXT_VIEWS]}
 
 # evaluate on re10k
 CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=scannet \

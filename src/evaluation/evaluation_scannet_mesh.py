@@ -22,15 +22,15 @@ def get_scannet_gt(
         f"Multiple or no GT scene directories found for {scene_dir}"
     
     gt_scene_dir = gt_scene_candidate_dirs[0]
-    gt_mesh_path = glob.glob(str(gt_scene_dir / "*_clean_2.ply"))
+    gt_mesh_path = list(gt_scene_dir.glob("*_clean_2.ply"))
     
     assert len(gt_mesh_path) == 1, \
         f"Multiple or no clean mesh paths found for {gt_scene_dir}"
     
-    gt_mesh_path = Path(gt_mesh_path[0])
+    gt_mesh_path = gt_mesh_path[0]
 
     # Find the camera view parameters
-    intrinsics, _, extrinsics = CameraDatasetScannet.convert_poses(gt_scene_dir)
+    intrinsics, _, extrinsics = CameraDatasetScannet.convert_poses(gt_scene_dir, img_shape=(1, 1))
     intrinsics = intrinsics[context_view_ids].numpy()
     extrinsics = extrinsics[context_view_ids].numpy()
 

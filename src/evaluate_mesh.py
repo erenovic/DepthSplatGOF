@@ -21,7 +21,6 @@ with install_import_hook(
         calculate_chamfer_distance,
         write_vis_pcd
     )
-    from src.evaluation.evaluation_scannet_mesh import get_scannet_gt
 
 
 def main(
@@ -93,6 +92,8 @@ def main(
     )
     stl_in_observation_mask = stl_shifted[stl_observation_mask]
 
+    print(f"STL points in observation shape: {stl_in_observation_mask.shape}")
+
     # Calculate the chamfer distance
     mean_d2s, mean_s2d, dist_d2s, dist_s2d, above_mask = calculate_chamfer_distance(
         data_in_observation_mask, 
@@ -138,32 +139,28 @@ if __name__ == "__main__":
     # Parse the arguments with helpers
     parser = ArgumentParser()
     parser.add_argument(
-        "--scene_parent_dir", type=str, 
-        help="Path to the scenes directory."
+        "--scene_parent_dir", type=str, help="Path to the scenes directory."
     )
     parser.add_argument(
-        "--dataset_dir", type=str,
-        help="Path to the dataset directory."
+        "--dataset_dir", type=str, help="Path to the dataset directory."
     )
     parser.add_argument(
-        "--index_path", type=str,
-        help="Path to the index file for camera view choices."
+        "--dataset", type=str, help="Dataset name."
     )
     parser.add_argument(
-        "--thresh", type=float, default=0.005, 
-        help="Threshold for downsampling the point cloud."
+        "--index_path", type=str, help="Path to the index file for camera view choices."
     )
     parser.add_argument(
-        "--patch_size", type=float, default=0.0, 
-        help="Patch size for the bounding box."
+        "--thresh", type=float, default=0.005, help="Threshold for downsampling the point cloud."
     )
     parser.add_argument(
-        "--vis_dist", type=float, default=10.0, 
-        help="Maximum distance for visualization alpha."
+        "--patch_size", type=float, default=0.0, help="Patch size for the bounding box."
     )
     parser.add_argument(
-        "--max_dist", type=float, default=10.0, 
-        help="Maximum distance for outlier filtering."
+        "--vis_dist", type=float, default=10.0, help="Maximum distance for visualization alpha."
+    )
+    parser.add_argument(
+        "--max_dist", type=float, default=10.0, help="Maximum distance for outlier filtering."
     )
     args = parser.parse_args()
 
@@ -192,7 +189,14 @@ if __name__ == "__main__":
         # Find the estimated mesh path
         estimated_mesh_path = scene_dir / "mesh_binary_search_7.ply"
 
-        gt_mesh_path, intrinsics, extrinsics, image_shape = get_scannet_gt(
+        if args.dataset == "scannet":
+            from src.evaluation.evaluation_scannet_mesh import get_scannet_gt as get_gt
+        elif args.dataset == "scannetpp":
+            from src.evaluation.evaluation_scannetpp_mesh import get_scannetpp_gt as get_gt
+        else:
+            raise ValueError(f"Invalid dataset: {args.dataset}")
+
+        gt_mesh_path, intrinsics, extrinsics, image_shape = get_gt(
             gt_scene_dirs, scene_id, scene_dir, context_view_ids
         )
 

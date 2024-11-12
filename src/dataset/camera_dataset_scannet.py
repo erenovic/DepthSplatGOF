@@ -153,8 +153,12 @@ class CameraDatasetScannet(IterableDataset):
                         (combined_measure <= self.cfg.pose_dist_max) &
                         (t_measure >= self.cfg.t_norm_threshold)
                     )
-                    mask = torch.all(mask, dim=0)
+                    mask = torch.any(mask, dim=0)
                     task_indices = torch.where(mask)[0].tolist()
+
+                    print(cyan(f"Context indices: {context_indices}"))
+                    print(cyan(f"Target indices: {target_indices}"))
+                    print(cyan(f"Task indices: {task_indices}"))
 
                     break
 
@@ -222,7 +226,7 @@ class CameraDatasetScannet(IterableDataset):
     def convert_poses(
         cls, 
         scan_dir: Path, 
-        img_shape: tuple[int, int] = (1, 1), 
+        img_shape: tuple[int, int], 
         depth_shape: tuple[int, int] = (1, 1)
     ):
         poses_dir = scan_dir / "data" / "pose"

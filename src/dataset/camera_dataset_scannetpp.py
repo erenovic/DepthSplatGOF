@@ -161,8 +161,12 @@ class CameraDatasetScannetPP(IterableDataset):
                         (combined_measure <= self.cfg.pose_dist_max) &
                         (t_measure >= self.cfg.t_norm_threshold)
                     )
-                    mask = torch.all(mask, dim=0)
+                    mask = torch.any(mask, dim=0)
                     task_indices = torch.where(mask)[0].tolist()
+
+                    print(cyan(f"Context indices: {context_indices}"))
+                    print(cyan(f"Target indices: {target_indices}"))
+                    print(cyan(f"Task indices: {task_indices}"))
 
                     break
 

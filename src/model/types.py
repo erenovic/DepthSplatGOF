@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import Path
-from plyfile import PlyData
+from plyfile import PlyData, PlyElement
 
 from jaxtyping import Float, Bool
 import torch
@@ -8,6 +8,21 @@ from torch import Tensor
 import numpy as np
 from src.dataset.camera import Camera
 from src.logging import cyan
+from src.gof_binding.utils.general_utils import inverse_sigmoid
+
+
+def construct_list_of_attributes(num_rest: int) -> list[str]:
+    attributes = ["x", "y", "z", "nx", "ny", "nz"]
+    for i in range(3):
+        attributes.append(f"f_dc_{i}")
+    for i in range(num_rest):
+        attributes.append(f"f_rest_{i}")
+    attributes.append("opacity")
+    for i in range(3):
+        attributes.append(f"scale_{i}")
+    for i in range(4):
+        attributes.append(f"rot_{i}")
+    return attributes
 
 
 @dataclass
@@ -20,80 +35,6 @@ class Gaussians:
     rotations: Float[Tensor, "batch gaussian 4"]
     mask: Bool[Tensor, "batch gaussian"] | None
     filter_3D: Float[Tensor, "batch gaussian"] | None
-
-    @classmethod
-    def load_ply(cls, max_sh_degree: int, path: Path, device: torch.device) -> "Gaussians":
-        plydata = PlyData.read(path)
-
-        xyz = np.stack((np.asarray(plydata.elements[0]["x"]),
-                        np.asarray(plydata.elements[0]["y"]),
-                        np.asarray(plydata.elements[0]["z"])),  axis=1)
-        opacities = np.asarray(plydata.elements[0]["opacity"])[..., np.newaxis]
-
-        filter_3D = np.asarray(plydata.elements[0]["filter_3D"])[..., np.newaxis]
-
-        features_dc = np.zeros((xyz.shape[0], 3, 1))
-        features_dc[:, 0, 0] = np.asarray(plydata.elements[0]["f_dc_0"])
-        features_dc[:, 1, 0] = np.asarray(plydata.elements[0]["f_dc_1"])
-        features_dc[:, 2, 0] = np.asarray(plydata.elements[0]["f_dc_2"])
-
-        extra_f_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("f_rest_")]
-        extra_f_names = sorted(extra_f_names, key = lambda x: int(x.split('_')[-1]))
-
-        assert len(extra_f_names)==3*(max_sh_degree + 1) ** 2 - 3
-        features_extra = np.zeros((xyz.shape[0], len(extra_f_names)))
-        
-        for idx, attr_name in enumerate(extra_f_names):
-            features_extra[:, idx] = np.asarray(plydata.elements[0][attr_name])
-
-        # Reshape (P,F*SH_coeffs) to (P, F, SH_coeffs except DC)
-        features_extra = features_extra.reshape(
-            (features_extra.shape[0], 3, (max_sh_degree + 1) ** 2 - 1)
-        )
-
-        scale_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("scale_")]
-        scale_names = sorted(scale_names, key = lambda x: int(x.split('_')[-1]))
-        scales = np.zeros((xyz.shape[0], len(scale_names)))
-        
-        for idx, attr_name in enumerate(scale_names):
-            scales[:, idx] = np.asarray(plydata.elements[0][attr_name])
-
-        rot_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("rot")]
-        rot_names = sorted(rot_names, key = lambda x: int(x.split('_')[-1]))
-        rots = np.zeros((xyz.shape[0], len(rot_names)))
-        
-        for idx, attr_name in enumerate(rot_names):
-            rots[:, idx] = np.asarray(plydata.elements[0][attr_name])
-
-        # Apply the transformations required for valid attributes
-        harmonics = torch.cat(
-            [
-                torch.tensor(features_dc, dtype=torch.float, device=device),
-                torch.tensor(features_extra, dtype=torch.float, device=device),
-            ],
-            dim=-1
-        )
-        opacities = torch.sigmoid(
-            torch.tensor(opacities, dtype=torch.float, device=device)[..., 0]
-        )
-        scales = torch.exp(
-            torch.tensor(scales, dtype=torch.float, device=device)
-        )
-        rots = torch.nn.functional.normalize(
-            torch.tensor(rots, dtype=torch.float, device=device)
-        )
-        filter_3D = torch.tensor(filter_3D[..., 0], dtype=torch.float, device=device)
-
-        return cls(
-            means=torch.tensor(xyz, dtype=torch.float, device=device).unsqueeze(0),
-            covariances=None,
-            harmonics=harmonics.unsqueeze(0),
-            opacities=opacities.unsqueeze(0),
-            scales=scales.unsqueeze(0),
-            rotations=rots.unsqueeze(0),
-            filter_3D=filter_3D.unsqueeze(0),
-            mask=None,
-        )
 
     @torch.no_grad()
     def compute_filter_3D(self, cameras: list[Camera]) -> Float[Tensor, "batch gaussian"]:
@@ -173,3 +114,106 @@ class Gaussians:
 
         coeff = torch.sqrt(det1 / det2)
         return self.opacities * coeff
+
+    @classmethod
+    def load_ply(cls, max_sh_degree: int, path: Path, device: torch.device) -> "Gaussians":
+        plydata = PlyData.read(path)
+
+        xyz = np.stack((np.asarray(plydata.elements[0]["x"]),
+                        np.asarray(plydata.elements[0]["y"]),
+                        np.asarray(plydata.elements[0]["z"])),  axis=1)
+        opacities = np.asarray(plydata.elements[0]["opacity"])[..., np.newaxis]
+
+        filter_3D = np.asarray(plydata.elements[0]["filter_3D"])[..., np.newaxis]
+
+        features_dc = np.zeros((xyz.shape[0], 3, 1))
+        features_dc[:, 0, 0] = np.asarray(plydata.elements[0]["f_dc_0"])
+        features_dc[:, 1, 0] = np.asarray(plydata.elements[0]["f_dc_1"])
+        features_dc[:, 2, 0] = np.asarray(plydata.elements[0]["f_dc_2"])
+
+        extra_f_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("f_rest_")]
+        extra_f_names = sorted(extra_f_names, key = lambda x: int(x.split('_')[-1]))
+
+        assert len(extra_f_names)==3*(max_sh_degree + 1) ** 2 - 3
+        features_extra = np.zeros((xyz.shape[0], len(extra_f_names)))
+        
+        for idx, attr_name in enumerate(extra_f_names):
+            features_extra[:, idx] = np.asarray(plydata.elements[0][attr_name])
+
+        # Reshape (P,F*SH_coeffs) to (P, F, SH_coeffs except DC)
+        features_extra = features_extra.reshape(
+            (features_extra.shape[0], 3, (max_sh_degree + 1) ** 2 - 1)
+        )
+
+        scale_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("scale_")]
+        scale_names = sorted(scale_names, key = lambda x: int(x.split('_')[-1]))
+        scales = np.zeros((xyz.shape[0], len(scale_names)))
+        
+        for idx, attr_name in enumerate(scale_names):
+            scales[:, idx] = np.asarray(plydata.elements[0][attr_name])
+
+        rot_names = [p.name for p in plydata.elements[0].properties if p.name.startswith("rot")]
+        rot_names = sorted(rot_names, key = lambda x: int(x.split('_')[-1]))
+        rots = np.zeros((xyz.shape[0], len(rot_names)))
+        
+        for idx, attr_name in enumerate(rot_names):
+            rots[:, idx] = np.asarray(plydata.elements[0][attr_name])
+
+        # Apply the transformations required for valid attributes
+        harmonics = torch.cat(
+            [
+                torch.tensor(features_dc, dtype=torch.float, device=device),
+                torch.tensor(features_extra, dtype=torch.float, device=device),
+            ],
+            dim=-1
+        )
+        opacities = torch.sigmoid(
+            torch.tensor(opacities, dtype=torch.float, device=device)[..., 0]
+        )
+        scales = torch.exp(
+            torch.tensor(scales, dtype=torch.float, device=device)
+        )
+        rots = torch.nn.functional.normalize(
+            torch.tensor(rots, dtype=torch.float, device=device)
+        )
+        filter_3D = torch.tensor(filter_3D[..., 0], dtype=torch.float, device=device)
+
+        return cls(
+            means=torch.tensor(xyz, dtype=torch.float, device=device).unsqueeze(0),
+            covariances=None,
+            harmonics=harmonics.unsqueeze(0),
+            opacities=opacities.unsqueeze(0),
+            scales=scales.unsqueeze(0),
+            rotations=rots.unsqueeze(0),
+            filter_3D=filter_3D.unsqueeze(0),
+            mask=None,
+        )
+
+    def export_ply(self, path: Path):
+        means = self.means[0]
+        scales = self.scales[0]
+        rotations = self.rotations[0]
+        opacities = self.opacities[0]
+        harmonics = self.harmonics[0]
+
+        # Since our axes are swizzled for the spherical harmonics, we only export the DC
+        # band.
+        harmonics_view_invariant = harmonics[..., 0]
+        harmonics_view_variant = harmonics[..., 1:].flatten(start_dim=1)
+        num_rest = harmonics_view_variant.shape[1]
+
+        dtype_full = [(attribute, "f4") for attribute in construct_list_of_attributes(num_rest)]
+        elements = np.empty(means.shape[0], dtype=dtype_full)
+        attributes = (
+            means.detach().cpu().numpy(),
+            torch.zeros_like(means).detach().cpu().numpy(),
+            harmonics_view_invariant.detach().cpu().contiguous().numpy(),
+            harmonics_view_variant.detach().cpu().contiguous().numpy(),
+            inverse_sigmoid(opacities[..., None]).detach().cpu().numpy(),
+            scales.log().detach().cpu().numpy(),
+            rotations.detach().cpu().numpy(),
+        )
+        attributes = np.concatenate(attributes, axis=1)
+        elements[:] = list(map(tuple, attributes))
+        path.parent.mkdir(exist_ok=True, parents=True)
+        PlyData([PlyElement.describe(elements, "vertex")]).write(path)

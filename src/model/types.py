@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from plyfile import PlyData, PlyElement
 
-from jaxtyping import Float, Bool
+from jaxtyping import Float, Bool, UInt16
 import torch
 from torch import Tensor
 import numpy as np
@@ -35,6 +35,7 @@ class Gaussians:
     rotations: Float[Tensor, "batch gaussian 4"]
     mask: Bool[Tensor, "batch gaussian"] | None
     filter_3D: Float[Tensor, "batch gaussian"] | None
+    view_ids: UInt16[Tensor, "batch gaussian"] | None
 
     @torch.no_grad()
     def compute_filter_3D(self, cameras: list[Camera]) -> Float[Tensor, "batch gaussian"]:
@@ -217,3 +218,7 @@ class Gaussians:
         elements[:] = list(map(tuple, attributes))
         path.parent.mkdir(exist_ok=True, parents=True)
         PlyData([PlyElement.describe(elements, "vertex")]).write(path)
+
+        print(
+            cyan(f"Exported {means.shape[0]} gaussians to {path}")
+        )

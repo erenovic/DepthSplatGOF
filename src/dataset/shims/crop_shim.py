@@ -123,3 +123,9 @@ def apply_crop_shim(example: AnyExample, shape: tuple[int, int]) -> AnyExample:
         "context": apply_crop_shim_to_views(example["context"], shape),
         "target": apply_crop_shim_to_views(example["target"], shape),
     }
+
+
+def crop_sides(images: Float[Tensor, "batch c h w"], sides: int) -> Float[Tensor, "batch c H W"]:
+    """Crop sides of images. This is especially required for scannet as it has black borders."""
+    _, _, h, w = images.shape
+    return images[..., :, sides : h - sides, sides : w - sides]

@@ -1,17 +1,17 @@
 import torch
 import hydra
 from omegaconf import DictConfig
-from jaxtyping import install_import_hook, Float
+from jaxtyping import install_import_hook
 from typing import Dict
 from pathlib import Path
 from PIL import Image
-from torchvision import transforms as tf
-from io import BytesIO
 from einops import rearrange
 from os import makedirs
 import warnings
 import numpy as np
 from einops import rearrange
+import json
+import time
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -25,7 +25,7 @@ with install_import_hook(
     from src.dataset.camera import Camera, patch_shim
     from src.model.decoder.decoder import DecoderOutput
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
-    from src.gof_binding.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
+    from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.model.types import Gaussians
     from src.gof_binding.load_save_utils import load_model
     from src.dataset import get_dataset
@@ -184,9 +184,16 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
 
         ####### Get the gaussians ###################
         if cfg.meshing.model_path:
+            torch.cuda.synchronize()
+            encoder_time = time.time()
             gaussians, visualization_dump = encoder.get_gaussians_from_camera(
                 cameras=ctxt_cameras
             )
+            torch.cuda.synchronize()
+            encoder_time = time.time() - encoder_time
+
+            gaussians.export_ply(save_dir / "gaussians.ply")
+
         elif cfg.meshing.ply_path:
             gaussians = Gaussians.load_ply(
                 max_sh_degree=cfg.meshing.sh_degree,
@@ -220,8 +227,12 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             )
 
         ####### Extract the mesh ####################
+        torch.cuda.synchronize()
+        mesh_time = time.time()
+
         marching_tetrahedra_with_binary_search(
             render_path=save_dir,
+            context_views=ctxt_cameras,
             views=mesh_cameras,
             gaussians=gaussians,
             background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
@@ -232,7 +243,26 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             n_binary_steps=cfg.meshing.n_binary_steps,
         )
 
+        torch.cuda.synchronize()
+        mesh_time = time.time() - mesh_time
+
         print(cyan(f"Extracted mesh for {scene} to {save_dir}. Quitting successfully..."))
+
+        # Get GPU model for logging
+        gpu_model = torch.cuda.get_device_name(0)
+
+        # Save camera indices as a json file for context, target and mesh cameras
+        results = {
+            "scene_id": scene,
+            "encoder_time": encoder_time,
+            "mesh_time": mesh_time,
+            "gpu_model": gpu_model,
+            "context": [camera.uid for camera in ctxt_cameras],
+            "target": [camera.uid for camera in tgt_cameras],
+            "mesh": [camera.uid for camera in mesh_cameras]
+        }
+        with open(save_dir / "mesh_extraction_details.json", "w") as f:
+            json.dump(results, f, indent=4)
 
         # Empty cache at the end of each scene reconstruction
         torch.cuda.empty_cache()

@@ -6,6 +6,8 @@ import glob
 import json
 from PIL import Image
 from jaxtyping import install_import_hook
+import json
+
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -131,6 +133,15 @@ def main(
 
     over_all = (mean_d2s + mean_s2d) / 2
     print(f"Mean distance from data to scene: {over_all}")
+
+    # Save mean_d2s, mean_s2d, and over_all Chamfer score to a json file
+    results = {
+        "mean_d2s": mean_d2s,
+        "mean_s2d": mean_s2d,
+        "over_all": over_all
+    }
+    with open(parent_dir / 'chamfer.json', 'w') as f:
+        json.dump(results, f, indent=4)
 
     return parent_dir
 

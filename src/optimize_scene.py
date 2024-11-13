@@ -24,7 +24,7 @@ with install_import_hook(
     from src.logging import cyan, set_logger
     
     from src.dataset.camera import patch_shim
-    from src.gof_binding.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
+    from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.dataset import get_dataset
     from src.misc.LocalLogger import LocalLogger
     from src.gof_binding.load_save_utils import load_model
@@ -211,6 +211,7 @@ def optimize_scene(cfg_dict: DictConfig):
             optimized_gaussians.get_rotation.unsqueeze(0),
             mask=None,
             filter_3D=optimized_gaussians.filter_3D[..., 0].unsqueeze(0),
+            view_ids=None
         )
 
         ####### Extract and save the mesh ###############

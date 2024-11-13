@@ -1,27 +1,81 @@
 import torch
 from torch import Tensor
-from jaxtyping import Float
+from jaxtyping import Float, UInt16
 import os
 from pathlib import Path
 from os import makedirs
 from tqdm import tqdm
 import numpy as np
 import trimesh
+from einops import einsum
 
 from src.dataset.camera import Camera
 from tetranerf.utils.extension import cpp
-from src.gof_binding.surfacing.utils.tetmesh import marching_tetrahedra
+from src.surfacing.utils.tetmesh import marching_tetrahedra
 from src.model.decoder.gof_render import integrate
 from src.gof_binding.utils.general_utils import build_rotation
 from src.model.types import Gaussians
 
+
+def get_frustum_mask(
+    points: Tensor, 
+    view_ids: Tensor | None, 
+    cameras: list[Camera], 
+    near: float, far: float
+):
+    H, W = cameras[0].image_height, cameras[0].image_width
+
+    intrinsics = torch.stack([cam.intrinsics for cam in cameras], dim=0)
+
+    # full_proj_matrices: (n_view, 4, 4)
+    view_matrices = torch.stack(
+        [cam.world_view_transform for cam in cameras], dim=0
+    ).transpose(1, 2)
+
+    ones = torch.ones_like(points[:, 0]).unsqueeze(-1)
+    # homo_points: (N, 4)
+    homo_points = torch.cat([points, ones], dim=-1)
+
+    # uv_points: (n_view, N, 4, 4)
+    # Apply batch matrix multiplication to get uv_points for all cameras
+    view_points = einsum(view_matrices, homo_points, "n_view b c, N c -> n_view N b")
+    view_points = view_points[:, :, :3]
+
+    uv_points = einsum(intrinsics, view_points, "n_view b c, n_view N c -> n_view N b")
+
+    # If view_ids provided, only apply filtering to points from their respective views
+    if view_ids is not None:
+        idx_tensor = view_ids.expand(-1, uv_points.shape[-1])
+        uv_points = torch.gather(
+            uv_points, dim=0, index=idx_tensor[None, ...].type(torch.int64)
+        )
+        view_points = torch.gather(
+            view_points, dim=0, index=idx_tensor[None, ...].type(torch.int64)
+        )
+
+    # Apply near-far culling
+    depth = view_points[:, :, -1]
+    cull_near_fars = (depth >= near) & (depth <= far)
+
+    z = uv_points[:, :, -1:]
+
+    uv_points = uv_points[:, :, :2] / z
+    u, v = uv_points[:, :, 0], uv_points[:, :, 1]
+
+    # Apply frustum mask
+    mask = torch.any(cull_near_fars & (u >= 0) & (u <= 1) & (v >= 0) & (v <= 1), dim=0)
+    return mask
+    
 
 @torch.no_grad()
 def get_tetra_points(
     xyz: Float[Tensor, "gaussians 3"],
     rotation: Float[Tensor, "gaussians 4"],
     scale: Float[Tensor, "gaussians 3"],
+    view_ids: UInt16[Tensor, "gaussians"] | None,
     near: float,
+    far: float,
+    cameras: list[Camera],
     scale_invariant: bool,
 ):
     M = trimesh.creation.box()
@@ -42,6 +96,10 @@ def get_tetra_points(
     # xyz = xyz[mask]
     # scale = scale[mask]
     # rots = rots[mask]
+
+    if view_ids is not None:
+        view_ids = view_ids.unsqueeze(-1).unsqueeze(-1).repeat(1, 1, M.vertices.T.shape[-1] + 1)
+        view_ids = view_ids.permute(0, 2, 1).reshape(-1, 1).contiguous()
     
     vertices = M.vertices.T    
     vertices = torch.from_numpy(vertices).float().cuda().unsqueeze(0).repeat(xyz.shape[0], 1, 1)
@@ -51,13 +109,15 @@ def get_tetra_points(
     vertices = vertices.permute(0, 2, 1).reshape(-1, 3).contiguous()
     # concat center points
     vertices = torch.cat([vertices, xyz], dim=0)
-    
+
     # scale is not a good solution but use it for now
     scale = scale.max(dim=-1, keepdim=True)[0]
     scale_corner = scale.repeat(1, 8).reshape(-1, 1)
     vertices_scale = torch.cat([scale_corner, scale], dim=0)
-    
-    return vertices, vertices_scale
+
+    # Mask out vertices outside of context views
+    vertex_mask = get_frustum_mask(vertices, view_ids, cameras, near, far)
+    return vertices[vertex_mask], vertices_scale[vertex_mask]
 
 
 @torch.no_grad()
@@ -106,6 +166,7 @@ def evaluate_alpha(
 @torch.no_grad()
 def marching_tetrahedra_with_binary_search(
     render_path: Path, 
+    context_views: list[Camera],
     views: list[Camera], 
     gaussians: Gaussians, 
     background: Float[Tensor, "3"],
@@ -122,8 +183,11 @@ def marching_tetrahedra_with_binary_search(
         gaussians.means[0], 
         gaussians.rotations[0],
         gaussians.scales[0],
+        gaussians.view_ids[0] if gaussians.view_ids is not None else None,
         near=views[0].znear.item(),
-        scale_invariant=scale_invariant
+        far=views[0].zfar.item(),
+        cameras=context_views,
+        scale_invariant=scale_invariant,
     )
 
     # load cell if exists
@@ -170,7 +234,6 @@ def marching_tetrahedra_with_binary_search(
     scale = left_scale + right_scale
     
     for step in range(n_binary_steps):
-        print("Binary search in step {}".format(step))
         mid_points = (left_points + right_points) / 2
 
         alpha = evaluate_alpha(mid_points, views, gaussians, background, scale_invariant, kernel_size)
@@ -184,6 +247,9 @@ def marching_tetrahedra_with_binary_search(
         right_points[~ind_low.flatten()] = mid_points[~ind_low.flatten()]
     
         points = (left_points + right_points) / 2
+
+        print("Binary search in step {}, number of points: {}".format(step, points.shape[0]))
+
         if step not in [n_binary_steps-1]:
             continue
         

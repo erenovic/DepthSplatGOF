@@ -5,7 +5,7 @@ from pathlib import Path
 
 from src.visualization.visergui.viewer_gaussians import ViewerGaussians
 from src.dataset.camera import Camera, get_intermediate_cameras
-from src.gof_binding.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
+from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
 from src.model.types import Gaussians
 
 

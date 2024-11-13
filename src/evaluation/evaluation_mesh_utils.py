@@ -154,7 +154,6 @@ def get_observed_points(
         data_inbound[grid_inbound], intrinsics, extrinsics, image_shape
     )
     data_in_observation_mask = data_inbound[grid_inbound][observation_mask]
-    print(f"Data in obs shape: {data_in_observation_mask.shape}")
 
     return data_in_observation_mask, data_inbound, inbound_mask, observation_mask, grid_inbound
 

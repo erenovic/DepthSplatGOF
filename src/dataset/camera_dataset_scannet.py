@@ -16,7 +16,7 @@ from .dataset import DatasetCfgCommon
 from .types import Stage
 from .view_sampler import ViewSampler
 from .camera import Camera
-from .shims.crop_shim import rescale_and_crop
+from .shims.crop_shim import rescale_and_crop, crop_sides
 
 from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan
@@ -35,9 +35,6 @@ class CameraDatasetScannetCfg(DatasetCfgCommon):
     # test_times_per_scene: int
     
     scene_ids: list[str]
-    pose_dist_min: float
-    pose_dist_max: float
-    t_norm_threshold: float
 
     skip_bad_shape: bool = True
     near: float = -1.0
@@ -143,18 +140,30 @@ class CameraDatasetScannet(IterableDataset):
                     if torch.isnan(extrinsics[target_indices]).any():
                         continue
                     
-                    # Apply adaptive choice for cameras
-                    combined_measure, _, t_measure = pose_distance(
-                        extrinsics[context_indices], extrinsics
-                    )
+                    if self.cfg.is_finetuning:
+                        # If we are finetuning, pick all cameras
+                        task_indices = torch.arange(len(extrinsics)).tolist()
+                    else: 
+                        # Apply adaptive choice for cameras
+                        combined_measure, _, t_measure = pose_distance(
+                            extrinsics[context_indices], extrinsics
+                        )
 
-                    mask = (
-                        (combined_measure >= self.cfg.pose_dist_min) & 
-                        (combined_measure <= self.cfg.pose_dist_max) &
-                        (t_measure >= self.cfg.t_norm_threshold)
-                    )
-                    mask = torch.any(mask, dim=0)
-                    task_indices = torch.where(mask)[0].tolist()
+                        # Sample context indices from combined_measure row-wise
+                        context_index_matrix = torch.tensor(context_indices).repeat(len(context_indices), 1)
+                        combined_measure_upper_threshold = torch.gather(
+                            combined_measure, dim=1, index=context_index_matrix
+                        ).max(dim=1, keepdim=True).values
+                        t_measure_upper_threshold = torch.gather(
+                            t_measure, dim=1, index=context_index_matrix
+                        ).max(dim=1, keepdim=True).values
+
+                        mask = (
+                            (combined_measure <= combined_measure_upper_threshold) &
+                            (t_measure <= t_measure_upper_threshold)
+                        )
+                        mask = torch.all(mask, dim=0)
+                        task_indices = torch.where(mask)[0].tolist()
 
                     print(cyan(f"Context indices: {context_indices}"))
                     print(cyan(f"Target indices: {target_indices}"))
@@ -170,6 +179,9 @@ class CameraDatasetScannet(IterableDataset):
             all_indices = list(set(task_indices + context_indices + target_indices))
             images = [image_paths[index] for index in all_indices]
             images = self.convert_images(images).to(torch.device("cuda"))
+
+            # Crop 10 pixels from sides of Scannet images because it has black borders
+            images = crop_sides(images, 10)
 
             raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
 
@@ -199,7 +211,7 @@ class CameraDatasetScannet(IterableDataset):
             far = torch.Tensor([self.far]).to(images.device)
 
             for order, camera_index in enumerate(all_indices):
-
+                
                 cam = Camera(
                     colmap_id=f"{camera_index:04d}",
                     image_name=f"{scene}_{camera_index:04d}",

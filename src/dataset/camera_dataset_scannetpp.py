@@ -36,9 +36,6 @@ class CameraDatasetScannetPPCfg(DatasetCfgCommon):
     # test_times_per_scene: int
     
     scene_ids: list[str]
-    pose_dist_min: float
-    pose_dist_max: float
-    t_norm_threshold: float
 
     skip_bad_shape: bool = True
     near: float = -1.0
@@ -151,18 +148,30 @@ class CameraDatasetScannetPP(IterableDataset):
                     if torch.isnan(extrinsics[target_indices]).any():
                         continue
 
-                    # Apply adaptive choice for cameras
-                    combined_measure, _, t_measure = pose_distance(
-                        extrinsics[context_indices], extrinsics
-                    )
+                    if self.cfg.is_finetuning:
+                        # If we are finetuning, pick all cameras
+                        task_indices = torch.arange(len(extrinsics)).tolist()
+                    else: 
+                        # Apply adaptive choice for cameras
+                        combined_measure, _, t_measure = pose_distance(
+                            extrinsics[context_indices], extrinsics
+                        )
 
-                    mask = (
-                        (combined_measure >= self.cfg.pose_dist_min) & 
-                        (combined_measure <= self.cfg.pose_dist_max) &
-                        (t_measure >= self.cfg.t_norm_threshold)
-                    )
-                    mask = torch.any(mask, dim=0)
-                    task_indices = torch.where(mask)[0].tolist()
+                        # Sample context indices from combined_measure row-wise
+                        context_index_matrix = torch.tensor(context_indices).repeat(len(context_indices), 1)
+                        combined_measure_upper_threshold = torch.gather(
+                            combined_measure, dim=1, index=context_index_matrix
+                        ).max(dim=1, keepdim=True).values
+                        t_measure_upper_threshold = torch.gather(
+                            t_measure, dim=1, index=context_index_matrix
+                        ).max(dim=1, keepdim=True).values
+
+                        mask = (
+                            (combined_measure <= combined_measure_upper_threshold) &
+                            (t_measure <= t_measure_upper_threshold)
+                        )
+                        mask = torch.all(mask, dim=0)
+                        task_indices = torch.where(mask)[0].tolist()
 
                     print(cyan(f"Context indices: {context_indices}"))
                     print(cyan(f"Target indices: {target_indices}"))

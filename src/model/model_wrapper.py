@@ -49,7 +49,6 @@ from .encoder.visualization.encoder_visualizer import EncoderVisualizer
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
-# from src.gof_binding.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
 
 
 @dataclass
@@ -765,6 +764,36 @@ class ModelWrapper(LightningModule):
             if "depth" in batch["context"]:
                 depth_gt = batch["context"]["depth"]  # [B, V, H, W]
             gaussians_softmax = gaussians_softmax["gaussians"]
+
+        if "depth_predictor_teacher" in self.losses:
+            teacher_depth_preds = self.losses["depth_predictor_teacher"].run_teacher(
+                batch, False
+            )
+            inverse_teacher_depth_preds = 1.0 / teacher_depth_preds[0]
+
+            concat = []
+            for i in range(inverse_teacher_depth_preds.size(0)):
+                concat.append(inverse_teacher_depth_preds[i])
+
+            concat = torch.cat(concat, dim=1)  # [H, W*N]
+
+            depth_viz = viz_depth_tensor(concat.cpu().detach())  # [3, H, W*N]
+
+            # also concat images
+            input_images = batch["context"]["image"][0]  # [N, 3, H, W]
+            concat_img = [img for img in input_images]
+            concat_img = torch.cat(concat_img, dim=-1) * 255  # [3, H, W*N]
+
+            concat = torch.cat(
+                (concat_img.cpu().detach(), depth_viz), dim=1
+            )  # [3, H*2, W*N]
+
+            self.logger.log_image(
+                "teacher_depth",
+                [concat.permute(1, 2, 0).numpy().astype(np.uint8)],
+                step=self.global_step,
+                caption=batch["scene"],
+            )
 
         # viz depth
         if pred_depths is not None:

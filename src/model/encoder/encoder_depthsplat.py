@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Literal, Optional, List, Tuple
 
 import torch
-from einops import rearrange
+from einops import rearrange, repeat
 from jaxtyping import Float
 from torch import Tensor, nn
 
@@ -398,6 +398,20 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 gaussians.rotations, "b v r srf spp xyzw -> b (v r srf spp) xyzw"
             )
 
+        if not self.training:
+            view_ids = torch.arange(0, gaussians.means.shape[1]).to(
+                gaussians.means.device
+            ).requires_grad_(False)
+            b = gaussians.means.shape[0]
+            r, srf, spp, xyz = gaussians.means.shape[2:]
+            view_ids = repeat(
+                view_ids, "v -> b v r srf spp", 
+                b=b, r=r, srf=srf, spp=spp
+            ).type(torch.uint16)
+            view_ids = rearrange(view_ids, "b v r srf spp -> b (v r srf spp)")
+        else:
+            view_ids = None
+
         gaussians = Gaussians(
             rearrange(
                 gaussians.means,
@@ -428,6 +442,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 "b v r srf spp -> b (v r srf spp)",
             ) if self.min_opacity_for_pruning > 0.0 else None,
             filter_3D=None,
+            view_ids=view_ids
         )
 
         if self.cfg.return_depth:

@@ -28,12 +28,6 @@ while getopts 'n:m:i:h' flag; do
     *) usage ;;  # If invalid option, display usage and exit
   esac
 done
-
-# Display the parsed options
-echo "Using parameters:"
-echo "N_CTXT_VIEWS = $N_CTXT_VIEWS"
-echo "MODEL_DIR    = $MODEL_DIR"
-echo "ITER         = $ITER"
 ###################################################################################
 
 # Initialize conda
@@ -54,20 +48,20 @@ INDEX_PATHS["4"]="assets/evaluation_index_scannet_nctxt4.json"
 INDEX_PATHS["6"]="assets/evaluation_index_scannet_nctxt6.json"
 
 # Dataset directory for evaluation
-DATASET_DIR=datasets/scannet/scans_test
+export DATASET_DIR=datasets/scannet/scans_test
 
 # KEEP FIXED: Checkpoint dir for evaluation and the iteration for loading
-CHECKPOINT_DIR=$MODEL_DIR/checkpoints
+export CHECKPOINT_DIR=$MODEL_DIR/checkpoints
 
 # Find the CHECKPOINT_PATH based on the iteration from the checkpoints folder
-CHECKPOINT_PATH=$(find "$CHECKPOINT_DIR" -name "*step_$ITER.ckpt" -print -quit)
+export CHECKPOINT_PATH=$(find "$CHECKPOINT_DIR" -name "*step_$ITER.ckpt" -print -quit)
 
 # KEEP FIXED! Output directory for evaluation
-OUTPUT_DIR=$MODEL_DIR/scannet_mesh/nctxt$N_CTXT_VIEWS
+export OUTPUT_DIR=$MODEL_DIR/scannet_mesh/nctxt$N_CTXT_VIEWS
 # OUTPUT_DIR=output/multiview_model/
-SCENE_PARENT_DIR=$OUTPUT_DIR/iter_$ITER/
+export SCENE_PARENT_DIR=$OUTPUT_DIR/iter_$ITER/
 
-TEST_DIR=$MODEL_DIR/scannet_test/nctxt$N_CTXT_VIEWS
+export TEST_DIR=$MODEL_DIR/scannet_test/nctxt$N_CTXT_VIEWS
 
 # KEEP FIXED! Index path for evaluation
-INDEX_PATH=${INDEX_PATHS[$N_CTXT_VIEWS]}
+export INDEX_PATH=${INDEX_PATHS[$N_CTXT_VIEWS]}

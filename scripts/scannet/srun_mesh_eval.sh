@@ -1,7 +1,12 @@
 #!/bin/bash
 
-# Run set_env_vars.sh to set variables
-source ./scripts/scannet/set_env_vars.sh
+# Source the parse_args.sh script to access the function
+. ./scripts/parse_args.sh
+
+# Call parse_args and pass variable names to set them indirectly
+parse_args "$@"
+
+. ./scripts/scannet/set_env_vars.sh -n $N_CTXT_VIEWS -m $MODEL_DIR -i $ITER
 
 #################################################################
 echo "Running on $(hostname)"
@@ -17,6 +22,12 @@ echo ""
 echo "----> STARTING EVALUATION"
 #################################################################
 #################################################################
+
+echo "N_CTXT_VIEWS    = $N_CTXT_VIEWS"
+echo "CHECKPOINT_PATH = $CHECKPOINT_PATH"
+echo "ITER            = $ITER"
+echo "INDEX_PATH      = $INDEX_PATH"
+echo "OUTPUT_DIR      = $OUTPUT_DIR"
 
 python -m src.evaluate_mesh \
     --scene_parent_dir $SCENE_PARENT_DIR \

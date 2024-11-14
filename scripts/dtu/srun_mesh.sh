@@ -1,10 +1,14 @@
 #!/bin/bash
 
-# Run set_env_vars.sh to set variables
-source ./scripts/dtu/set_env_vars.sh
+# Source the parse_args.sh script to access the function
+. ./scripts/parse_args.sh
+
+# Call parse_args and pass variable names to set them indirectly
+parse_args "$@"
+
+. ./scripts/dtu/set_env_vars.sh -n $N_CTXT_VIEWS -m $MODEL_DIR -i $ITER
 
 #################################################################
-echo "STARTING THE TRAINING"
 echo "Running on $(hostname)"
 echo "Submitting the job from directory: $SLURM_SUBMIT_DIR"
 echo "Home directory: $HOME"
@@ -21,11 +25,18 @@ echo "----> STARTING MESHING"
 #################################################################
 #################################################################
 
+echo "N_CTXT_VIEWS    = $N_CTXT_VIEWS"
+echo "CHECKPOINT_PATH = $CHECKPOINT_PATH"
+echo "ITER            = $ITER"
+echo "INDEX_PATH      = $INDEX_PATH"
+echo "OUTPUT_DIR      = $OUTPUT_DIR"
+
 # evaluate on dtu
 CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=dtu \
     wandb.mode=disabled \
     mode=test \
     dataset.name=camera_dtu \
+    dataset.roots=[datasets/mvs_training/dtu_chunks] \
     dataset.scene_ids=[] \
     dataset.image_shape=[256,256] \
     dataset/view_sampler=evaluation \

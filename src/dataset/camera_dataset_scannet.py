@@ -185,14 +185,6 @@ class CameraDatasetScannet(IterableDataset):
 
             raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
 
-            # ## https://github.com/zju3dv/NeuralRecon/blob/master/datasets/scannet.py
-            # context_depths = [depth_paths[index] for index in context_indices]
-            # context_depths = self.convert_images(context_depths).squeeze(1) / 1000.
-            # context_depths[context_depths > 3.0] = 0.
-            # target_depths = [depth_paths[index] for index in target_indices]
-            # target_depths = self.convert_images(target_depths).squeeze(1) / 1000.
-            # target_depths[target_depths > 3.0] = 0.
-
             intrinsics = intrinsics[all_indices].to(images.device)
             extrinsics = extrinsics[all_indices].to(images.device)
 

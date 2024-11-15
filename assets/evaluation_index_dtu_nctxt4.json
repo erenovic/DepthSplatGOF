@@ -1,10 +1,17 @@
 {
-    "scan82_train": {
-        "context": [12, 14, 27, 45], 
-        "target": [10, 20, 30, 40]
-    }, 
+    "scan40_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    },
+    "scan21_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    },
+    "scan45_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    },
     "scan63_train": {
-        "context": [0, 16, 26, 44], 
-        "target": [10, 20, 30, 40]
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    },
+    "scan82_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
     }
 }

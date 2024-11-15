@@ -195,10 +195,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         scene_id_w_test_num = f"{scene}_{test_num}"
         print(cyan(f"Reconstructing scene {scene_id_w_test_num}..."))
 
-        scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
-        test_num = scene_id_w_test_num.split("_")[-1]
-
-        save_dir = root_save_dir / scene_id / test_num
+        save_dir = root_save_dir / scene / test_num
         makedirs(save_dir, exist_ok=True)
 
         ####### Get the gaussians ###################
@@ -245,11 +242,14 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
                 tgt_cameras=tgt_cameras,
                 save_dir=save_dir
             )
+            
+            assert len(psnr) == len(ssim) == len(lpips), \
+                "Different number of PSNR, SSIM, and LPIPS values"
 
             result_dict["psnr"] += sum(psnr)
             result_dict["ssim"] += sum(ssim)
             result_dict["lpips"] += sum(lpips)
-            result_dict["n_frames"] += 1
+            result_dict["n_frames"] += len(psnr)
 
         ####### Extract the mesh ####################
 

@@ -191,7 +191,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             mesh_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
         
-        scene = ctxt_cameras[0].image_name.split("_")[0]
+        scene = "_".join(ctxt_cameras[0].image_name.split("_")[:-1])
         scene_id_w_test_num = f"{scene}_{test_num}"
         print(cyan(f"Reconstructing scene {scene_id_w_test_num}..."))
 

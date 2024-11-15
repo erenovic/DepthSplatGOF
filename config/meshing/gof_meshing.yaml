@@ -10,3 +10,9 @@ n_binary_steps: 8
 
 export_gaussians: false
 extract_all_meshes: true
+
+mesh_evaluation_cfg:
+  scene_parent_dir: null
+  thresh: 0.005
+  patch_size: 0.0
+  max_dist: 10.0

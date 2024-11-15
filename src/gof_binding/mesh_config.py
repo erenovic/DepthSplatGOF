@@ -12,3 +12,5 @@ class MeshingCfg:
     filter_mesh: bool
     texture_mesh: bool
     n_binary_steps: int
+
+    export_gaussians: bool

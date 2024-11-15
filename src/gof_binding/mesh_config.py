@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 from typing import Optional
 
+from src.evaluation.mesh_evaluator import MeshEvaluationCfg
+
 
 @dataclass
 class MeshingCfg:
@@ -15,3 +17,5 @@ class MeshingCfg:
 
     export_gaussians: bool
     extract_all_meshes: bool
+
+    mesh_evaluation_cfg: MeshEvaluationCfg

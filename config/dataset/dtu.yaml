@@ -1,8 +1,8 @@
 defaults:
   - view_sampler: bounded
 
-name: dtu
-roots: [datasets/dtu]
+name: re10k
+roots: [datasets/mvs_training/dtu_chunks]
 make_baseline_1: false
 augment: true
 

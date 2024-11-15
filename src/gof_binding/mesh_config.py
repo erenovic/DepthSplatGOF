@@ -14,3 +14,4 @@ class MeshingCfg:
     n_binary_steps: int
 
     export_gaussians: bool
+    extract_all_meshes: bool

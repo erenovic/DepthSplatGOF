@@ -9,3 +9,4 @@ texture_mesh: true
 n_binary_steps: 8
 
 export_gaussians: false
+extract_all_meshes: true

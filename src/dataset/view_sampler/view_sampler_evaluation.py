@@ -21,6 +21,10 @@ class ViewSamplerEvaluationCfg:
     num_context_views: int
 
 
+ctxt_type = Int64[Tensor, " context_view"] | list[str]  # indices for context views
+tgt_type = Int64[Tensor, " target_view"] | list[str]  # indices for target views
+
+
 class ViewSamplerEvaluation(ViewSampler[ViewSamplerEvaluationCfg]):
     index: dict[str, IndexEntry | None]
 
@@ -36,10 +40,15 @@ class ViewSamplerEvaluation(ViewSampler[ViewSamplerEvaluationCfg]):
 
         dacite_config = Config(cast=[tuple])
         with cfg.index_path.open("r") as f:
-            self.index = {
-                k: None if v is None else from_dict(IndexEntry, v, dacite_config)
-                for k, v in json.load(f).items()
-            }
+            self.index = {}
+
+            for k, v in json.load(f).items():
+                if v is None:
+                    self.index[k] = None
+                elif isinstance(v, list):
+                    self.index[k] = [from_dict(IndexEntry, _v, dacite_config) for _v in v]
+                else:
+                    self.index[k] = from_dict(IndexEntry, v, dacite_config)
 
     def sample(
         self,
@@ -48,25 +57,38 @@ class ViewSamplerEvaluation(ViewSampler[ViewSamplerEvaluationCfg]):
         intrinsics: Float[Tensor, "view 3 3"],
         device: torch.device = torch.device("cpu"),
         **kwargs,
-    ) -> tuple[
-        Int64[Tensor, " context_view"] | list[str],  # indices for context views
-        Int64[Tensor, " target_view"] | list[str],  # indices for target views
-    ]:
+    ) -> tuple[ctxt_type, tgt_type] | list[tuple[ctxt_type, tgt_type]]:
         entry = self.index.get(scene)
         if entry is None:
             raise ValueError(f"No indices available for scene {scene}.")
-        
-        # Return a list (for Scannet++) if the context and target are not
-        # integers. For Scannet++ and Scannet, the indices are the file names
-        # because they are not ordered and not starting from 0.
-        try:
-            context_indices = torch.tensor(entry.context, dtype=torch.int64, device=device)
-            target_indices = torch.tensor(entry.target, dtype=torch.int64, device=device)
-        except ValueError:
-            context_indices = list(entry.context)
-            target_indices = list(entry.target)
 
-        return context_indices, target_indices
+        if isinstance(entry, IndexEntry):
+            # Return a list (for Scannet++) if the context and target are not
+            # integers. For Scannet++ and Scannet, the indices are the file names
+            # because they are not ordered and not starting from 0.
+            try:
+                context_indices = torch.tensor(entry.context, dtype=torch.int64, device=device)
+                target_indices = torch.tensor(entry.target, dtype=torch.int64, device=device)
+            except ValueError:
+                context_indices = list(entry.context)
+                target_indices = list(entry.target)
+
+            return context_indices, target_indices
+
+        elif isinstance(entry, list):
+            # TODO: It currently only returns the first element but we need it for multiple
+            # iteration reconstruction!
+            returns = []
+
+            for _entry in entry:
+                try:
+                    context_indices = torch.tensor(_entry.context, dtype=torch.int64, device=device)
+                    target_indices = torch.tensor(_entry.target, dtype=torch.int64, device=device)
+                except ValueError:
+                    context_indices = list(_entry.context)
+                    target_indices = list(_entry.target)
+
+                return context_indices, target_indices
 
     @property
     def num_context_views(self) -> int:

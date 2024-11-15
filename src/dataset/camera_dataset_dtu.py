@@ -8,15 +8,16 @@ from jaxtyping import Float, UInt8
 from torch import Tensor
 from PIL import Image
 from io import BytesIO
-from einops import rearrange, repeat
+import json
 
 from .dataset import DatasetCfgCommon
 from .dataset_re10k import DatasetRE10k
 from .types import Stage
 from .view_sampler import ViewSampler
+from .view_sampler.view_sampler_evaluation import ViewSamplerEvaluation
 from .camera import Camera
 from .shims.crop_shim import rescale_and_crop
-
+from ..geometry.projection import get_fov
 from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan
 
@@ -83,7 +84,7 @@ class CameraDatasetDTU(IterableDataset):
                 [path for path in root.iterdir() if path.suffix == ".torch"]
             )
             self.chunks.extend(root_chunks)
-     
+
         if len(cfg.scene_ids) == 0:
             self.scene_ids = list(self.view_sampler.index.keys())
         else:
@@ -100,25 +101,26 @@ class CameraDatasetDTU(IterableDataset):
                 if chunk_index % worker_info.num_workers == worker_info.id
             ]
 
-        for chunk_path in self.chunks:
-            # print(chunk_path)
+        for scene_id_w_test_num in self.scene_ids:
+            scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
+            chunk_path = self.index[scene_id]
             # Load the chunk.
             chunk = torch.load(chunk_path)
 
             for sample in chunk:
                 scene = sample["key"]
 
-                if scene not in self.scene_ids:
+                if scene != scene_id:
                     continue
 
-                extrinsics, intrinsics = self.convert_poses(sample["cameras"])
+                extrinsics, intrinsics = DatasetRE10k.convert_poses(sample["cameras"])
 
                 assert len(extrinsics) !=0, f"`scene_id`: {scene} is invalid! Choose a valid Re10K scene ID."
 
                 while True:
                     try:
                         context_indices, target_indices = self.view_sampler.sample(
-                            scene,
+                            scene_id_w_test_num,
                             extrinsics,
                             intrinsics,
                         )
@@ -171,6 +173,11 @@ class CameraDatasetDTU(IterableDataset):
                         # Skip because the example doesn't have enough frames.
                         continue
 
+                # Skip the example if the field of view is too wide.
+                if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
+                    print(f"Skipping {scene} because the field of view is too wide.")
+                    continue
+
                 # Load the images.
                 all_indices = list(set(task_indices + context_indices + target_indices))
                 images = [sample['images'][index] for index in all_indices]
@@ -180,6 +187,20 @@ class CameraDatasetDTU(IterableDataset):
                 extrinsics = extrinsics[all_indices].to(images.device)
 
                 raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
+
+                # Skip the example if the images don't have the right shape.
+                if self.cfg.highres:
+                    expected_shape = (3, 720, 1280)
+                else:
+                    expected_shape = (3, 512, 640)
+
+                image_invalid = images.shape[1:] != expected_shape
+                if self.cfg.skip_bad_shape and image_invalid:
+                    print(
+                        f"Skipped bad example {scene}. Context shape was "
+                        f"{images.shape[1:]} but expected {expected_shape}."
+                    )
+                    continue
 
                 images, intrinsics = rescale_and_crop(
                     images, 
@@ -217,8 +238,8 @@ class CameraDatasetDTU(IterableDataset):
                     task_cameras.append(cam)
 
                 # mesh_cameras = get_mesh_cameras(ctxt_cameras[0], ctxt_cameras[-1])
-
-                yield ctxt_cameras, tgt_cameras, task_cameras
+                test_num = scene_id_w_test_num.split("_")[-1]
+                yield ctxt_cameras, tgt_cameras, task_cameras, test_num
 
     def convert_images(
         self,
@@ -230,31 +251,6 @@ class CameraDatasetDTU(IterableDataset):
             torch_images.append(self.to_tensor(image))
         return torch.stack(torch_images)
 
-    @classmethod
-    def convert_poses(
-        cls,
-        poses: Float[Tensor, "batch 18"],
-    ) -> tuple[
-        Float[Tensor, "batch 4 4"],  # extrinsics
-        Float[Tensor, "batch 3 3"],  # intrinsics
-    ]:
-        b, _ = poses.shape
-
-        # Convert the intrinsics to a 3x3 normalized K matrix.
-        intrinsics = torch.eye(3, dtype=torch.float32)
-        intrinsics = repeat(intrinsics, "h w -> b h w", b=b).clone()
-        fx, fy, cx, cy = poses[:, :4].T
-
-        intrinsics[:, 0, 0] = fx
-        intrinsics[:, 1, 1] = fy
-        intrinsics[:, 0, 2] = cx
-        intrinsics[:, 1, 2] = cy
-
-        # Convert the extrinsics to a 4x4 OpenCV-style C2W matrix.
-        w2c = repeat(torch.eye(4, dtype=torch.float32), "h w -> b h w", b=b).clone()
-        w2c[:, :3] = rearrange(poses[:, 6:], "b (h w) -> b h w", h=3, w=4)
-        return w2c.inverse(), intrinsics
-
     @property
     def data_stage(self) -> Stage:
         if self.cfg.overfit_to_scene is not None:
@@ -262,3 +258,22 @@ class CameraDatasetDTU(IterableDataset):
         if self.stage == "val":
             return "test"
         return self.stage
+
+    @property
+    def index(self):
+        merged_index = {}
+        data_stages = [self.data_stage]
+
+        for data_stage in data_stages:
+            for i, root in enumerate(self.cfg.roots):
+                # Load the root's index.
+                with (root / data_stage / "index.json").open("r") as f:
+                    index = json.load(f)
+                index = {k: Path(root / data_stage / v) for k, v in index.items()}
+
+                # The constituent datasets should have unique keys.
+                assert not (set(merged_index.keys()) & set(index.keys()))
+
+                # Merge the root's index into the main index.
+                merged_index = {**merged_index, **index}
+        return merged_index

@@ -207,8 +207,8 @@ class CameraDatasetRE10k(IterableDataset):
                     task_cameras.append(cam)
 
                 # mesh_cameras = get_mesh_cameras(ctxt_cameras[0], ctxt_cameras[-1])
-
-                yield ctxt_cameras, tgt_cameras, task_cameras
+                test_num = "00"
+                yield ctxt_cameras, tgt_cameras, task_cameras, test_num
 
     def convert_images(
         self,

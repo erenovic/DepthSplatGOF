@@ -237,7 +237,8 @@ class CameraDatasetScannetPP(IterableDataset):
                 
                 task_cameras.append(cam)
 
-            yield ctxt_cameras, tgt_cameras, task_cameras
+            test_num = "00"
+            yield ctxt_cameras, tgt_cameras, task_cameras, test_num
 
     @classmethod
     def convert_poses(

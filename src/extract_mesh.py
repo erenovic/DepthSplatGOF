@@ -34,6 +34,8 @@ with install_import_hook(
     from src.misc.image_io import prep_image
     from src.visualization.vis_entropy import entropy_map
     from src.visualization.vis_depth import depth_map, viz_depth_tensor
+    from src.evaluation.metrics import compute_psnr, compute_ssim, compute_lpips
+
 
 
 def save_model_depth_and_normal(
@@ -43,7 +45,7 @@ def save_model_depth_and_normal(
     ctxt_cameras: list[Camera], 
     tgt_cameras: list[Camera], 
     save_dir: Path
-):
+) -> tuple[float, float, float]:
     depth = (
         visualization_dump["depth"][0, :, :, :, 0, 0].cpu().detach()
     )  # [V, H, W]
@@ -68,6 +70,10 @@ def save_model_depth_and_normal(
     color_pred = decoder_output.color[0]
     color_gt = torch.stack([camera.original_image for camera in tgt_cameras])
     color_ctxt = torch.stack([camera.original_image for camera in ctxt_cameras])
+
+    psnr = compute_psnr(color_gt, color_pred)
+    ssim = compute_ssim(color_gt, color_pred)
+    lpips = compute_lpips(color_gt, color_pred)
 
     ctxt_cam_ids = [camera.uid for camera in ctxt_cameras]
     tgt_cam_ids = [camera.uid for camera in tgt_cameras]
@@ -121,6 +127,8 @@ def save_model_depth_and_normal(
 
     print(cyan(f"Saved depth, color, and normal images to {save_dir}"))
 
+    return psnr.tolist(), ssim.tolist(), lpips.tolist()
+
 
 @torch.no_grad()
 @hydra.main(
@@ -165,7 +173,14 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
     ####### Get the dataset #####################
     dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
-    for (ctxt_cameras, tgt_cameras, mesh_cameras) in dataset:
+    result_dict = {
+        "psnr": 0.,
+        "ssim": 0.,
+        "lpips": 0.,
+        "n_frames": 0
+    }
+
+    for (ctxt_cameras, tgt_cameras, mesh_cameras, test_num) in dataset:
         ctxt_cameras = patch_shim(
             ctxt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
@@ -175,11 +190,15 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         mesh_cameras = patch_shim(
             mesh_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
-
+        
         scene = ctxt_cameras[0].image_name.split("_")[0]
-        print(cyan(f"Reconstructing scene {scene}..."))
+        scene_id_w_test_num = f"{scene}_{test_num}"
+        print(cyan(f"Reconstructing scene {scene_id_w_test_num}..."))
 
-        save_dir = root_save_dir / scene
+        scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
+        test_num = scene_id_w_test_num.split("_")[-1]
+
+        save_dir = root_save_dir / scene_id / test_num
         makedirs(save_dir, exist_ok=True)
 
         ####### Get the gaussians ###################
@@ -192,7 +211,8 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             torch.cuda.synchronize()
             encoder_time = time.time() - encoder_time
 
-            gaussians.export_ply(save_dir / "gaussians.ply")
+            if cfg.meshing.export_gaussians:
+                gaussians.export_ply(save_dir / "gaussians.ply")
 
         elif cfg.meshing.ply_path:
             gaussians = Gaussians.load_ply(
@@ -217,7 +237,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
 
         ####### Render depth predictor depth ########
         if cfg.meshing.model_path:
-            save_model_depth_and_normal(
+            psnr, ssim, lpips = save_model_depth_and_normal(
                 decoder=decoder,
                 visualization_dump=visualization_dump,
                 gaussians=gaussians,
@@ -226,34 +246,52 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
                 save_dir=save_dir
             )
 
+            result_dict["psnr"] += sum(psnr)
+            result_dict["ssim"] += sum(ssim)
+            result_dict["lpips"] += sum(lpips)
+            result_dict["n_frames"] += 1
+
         ####### Extract the mesh ####################
-        torch.cuda.synchronize()
-        mesh_time = time.time()
 
-        marching_tetrahedra_with_binary_search(
-            render_path=save_dir,
-            context_views=ctxt_cameras,
-            views=mesh_cameras,
-            gaussians=gaussians,
-            background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
-            kernel_size=0.0,
-            scale_invariant=cfg.model.decoder.scale_invariant,
-            filter_mesh=cfg.meshing.filter_mesh,
-            texture_mesh=cfg.meshing.texture_mesh,
-            n_binary_steps=cfg.meshing.n_binary_steps,
-        )
+        if cfg.meshing.extract_all_meshes:
+            torch.cuda.synchronize()
+            mesh_time = time.time()
 
-        torch.cuda.synchronize()
-        mesh_time = time.time() - mesh_time
+            marching_tetrahedra_with_binary_search(
+                render_path=save_dir,
+                context_views=ctxt_cameras,
+                views=mesh_cameras,
+                gaussians=gaussians,
+                background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
+                kernel_size=0.0,
+                scale_invariant=cfg.model.decoder.scale_invariant,
+                filter_mesh=cfg.meshing.filter_mesh,
+                texture_mesh=cfg.meshing.texture_mesh,
+                n_binary_steps=cfg.meshing.n_binary_steps,
+            )
 
-        print(cyan(f"Extracted mesh for {scene} to {save_dir}. Quitting successfully..."))
+            torch.cuda.synchronize()
+            mesh_time = time.time() - mesh_time
+
+            print(cyan(f"Extracted mesh for {scene_id_w_test_num} to {save_dir}. Quitting successfully..."))
+        
+        else:
+            mesh_time = None
 
         # Get GPU model for logging
         gpu_model = torch.cuda.get_device_name(0)
 
         # Save camera indices as a json file for context, target and mesh cameras
         results = {
-            "scene_id": scene,
+            "scene_id": scene_id_w_test_num,
+            "image_shape": (ctxt_cameras[0].image_height, ctxt_cameras[0].image_width),
+            "num_context_views": len(ctxt_cameras),
+            "num_gaussians": num_gaussians,
+            "visual_metrics": {
+                "psnr": psnr if cfg.meshing.model_path else None,
+                "ssim": ssim if cfg.meshing.model_path else None,
+                "lpips": lpips if cfg.meshing.model_path else None
+            },
             "encoder_time": encoder_time,
             "mesh_time": mesh_time,
             "gpu_model": gpu_model,
@@ -268,6 +306,13 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         torch.cuda.empty_cache()
         
         # breakpoint()
+    
+    with open(root_save_dir / "visual_results.json", "w") as f:
+        result_dict["psnr"] /= result_dict["n_frames"]
+        result_dict["ssim"] /= result_dict["n_frames"]
+        result_dict["lpips"] /= result_dict["n_frames"]
+        json.dump(result_dict, f, indent=4)
+
 
     
 if __name__ == "__main__":

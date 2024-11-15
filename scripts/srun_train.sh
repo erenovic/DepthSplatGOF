@@ -29,21 +29,10 @@ eval "$(conda shell.bash hook)"
 module load eth_proxy
 conda activate gensplat
 
-# optional, for debugging
-# master_addr=$(scontrol show hostnames "$SLURM_JOB_NODELIST" | head -n 1)
-# export MASTER_ADDR=$master_addr
-# export MASTER_PORT=13579
-# export NCCL_P2P_DISABLE=1
-# export NCCL_SOCKET_IFNAME=lo
-# export NCCL_DEBUG=INFO
 export HYDRA_FULL_ERROR=1
 export TORCH_USE_CUDA_DSA=1
 export CUDA_LAUNCH_BLOCKING=1
 export TYPE_CHECKING=1
-# optional, set network interface, obtained from ifconfig
-# export NCCL_SOCKET_IFNAME=access
-# optional, set IB GID index
-# export NCCL_IB_GID_INDEX=3
 
 #################################################################
 echo "STARTING THE TRAINING"
@@ -59,16 +48,13 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-# run the command
-# srun python -m src.main +experiment=re10k \
-#     data_loader.train.batch_size=4 \
-#     trainer.num_nodes=1
-
 python -m src.main +experiment=re10k \
-    data_loader.train.batch_size=1 \
+    data_loader.train.batch_size=3 \
     dataset.test_chunk_interval=10 \
     trainer.max_steps=100000 \
+    trainer.val_check_interval=100 \
     train.no_log_projections=true \
+    loss=[mse,lpips,depth_predictor_teacher] \
     model.encoder.upsample_factor=8 \
     model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
@@ -78,7 +64,7 @@ python -m src.main +experiment=re10k \
     checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
     wandb.mode=disabled \
     wandb.project=depthsplat \
-    wandb.name=test_smoothness
+    wandb.name=test_teacher
     # wandb.mode=disabled
     # checkpointing.pretrained_model=pretrained/depthsplat-gs-small-re10k-256x256-49b2d15c.pth \
     # checkpointing.pretrained_monodepth=pretrained/depth_anything_v2_vits.pth \

@@ -44,6 +44,7 @@ export TYPE_CHECKING=1
 
 # KEEP FIXED! Index for evaluation
 INDEX_PATHS["2"]="assets/evaluation_index_dtu_nctxt2.json"
+INDEX_PATHS["3"]="assets/evaluation_index_dtu_nctxt3.json"
 INDEX_PATHS["4"]="assets/evaluation_index_dtu_nctxt4.json"
 INDEX_PATHS["6"]="assets/evaluation_index_dtu_nctxt6.json"
 

@@ -36,7 +36,6 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=dtu \
     wandb.mode=disabled \
     mode=test \
     dataset.name=camera_dtu \
-    dataset.roots=[datasets/mvs_training/dtu_chunks] \
     dataset.scene_ids=[] \
     dataset.image_shape=[256,256] \
     dataset/view_sampler=evaluation \
@@ -47,4 +46,6 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=dtu \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
     meshing.model_path=$CHECKPOINT_PATH \
+    meshing.export_gaussians=true \
+    meshing.extract_all_meshes=true \
     output_dir=$OUTPUT_DIR

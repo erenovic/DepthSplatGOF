@@ -25,6 +25,8 @@ echo "----> STARTING TESTING"
 #################################################################
 #################################################################
 
+INDEX_PATH=assets/evaluation_index_re10k.json
+
 echo "N_CTXT_VIEWS    = $N_CTXT_VIEWS"
 echo "CHECKPOINT_PATH = $CHECKPOINT_PATH"
 echo "ITER            = $ITER"
@@ -38,11 +40,12 @@ CUDA_VISIBLE_DEVICES=0 python -m src.main +experiment=re10k \
     dataset.test_chunk_interval=1 \
     dataset/view_sampler=evaluation \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
+    dataset.view_sampler.index_path=$INDEX_PATH \
     model.encoder.upsample_factor=8 \
     model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
-    checkpointing.pretrained_model=$CHECKPOINT_PATH \
+    checkpointing.load=$CHECKPOINT_PATH \
     test.compute_scores=true \
     test.save_image=true \
     test.save_gt_image=false \

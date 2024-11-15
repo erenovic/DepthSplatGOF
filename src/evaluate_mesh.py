@@ -191,8 +191,16 @@ if __name__ == "__main__":
         # e.g., scene0707 and scene0707_00
         for index_scene_id in index.keys():
             if scene_id in index_scene_id:
-                context_view_ids = index[index_scene_id]["context"]
-                target_view_ids = index[index_scene_id]["target"]
+                # TODO: Handle multiple context and target views
+                _index = index[index_scene_id]
+
+                if isinstance(_index, list):
+                    context_view_ids = _index[0]["context"]
+                    target_view_ids = _index[0]["target"]
+                else:
+                    context_view_ids = _index["context"]
+                    target_view_ids = _index["target"]
+                
                 break
         
         print(cyan(f"Context view ids: {context_view_ids}"))

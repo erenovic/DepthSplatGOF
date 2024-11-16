@@ -29,9 +29,16 @@ echo "ITER            = $ITER"
 echo "INDEX_PATH      = $INDEX_PATH"
 echo "OUTPUT_DIR      = $OUTPUT_DIR"
 
-python -m src.evaluate_mesh \
-    --scene_parent_dir $SCENE_PARENT_DIR \
-    --dataset scannet \
-    --dataset_dir $DATASET_DIR \
-    --index_path $INDEX_PATH \
-    --thresh 0.01
+python -m src.evaluate_mesh +experiment=scannet \
+    meshing.mesh_evaluation_cfg.scene_parent_dir=$SCENE_PARENT_DIR \
+    dataset.name=camera_scannet \
+    dataset.roots=[datasets/scannet/scans_test] \
+    dataset.scene_ids=[] \
+    dataset.image_shape=[256,256] \
+    dataset/view_sampler=evaluation \
+    dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
+    dataset.view_sampler.index_path=$INDEX_PATH \
+    # --dataset scannet \
+    # --dataset_dir $DATASET_DIR \
+    # --index_path $INDEX_PATH \
+    # --thresh 0.01

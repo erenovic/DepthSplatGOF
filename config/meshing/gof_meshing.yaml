@@ -13,6 +13,7 @@ extract_all_meshes: true
 
 mesh_evaluation_cfg:
   scene_parent_dir: null
-  thresh: 0.005
-  patch_size: 0.0
-  max_dist: 10.0
+  thresh: 0.2
+  patch_size: 60.0
+  max_dist: 20.0
+  visualize_threshold: 10.0

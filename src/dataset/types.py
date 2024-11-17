@@ -20,6 +20,8 @@ class BatchedViews(TypedDict, total=False):
     near: Float[Tensor, "batch _"]  # batch view
     far: Float[Tensor, "batch _"]  # batch view
     index: Int64[Tensor, "batch _"]  # batch view
+    depth: Float[Tensor, "batch _ _ _"] | None  # batch view height width
+    mask: Float[Tensor, "batch _ 1 _ _"] | None  # batch view 1 height width
 
 
 class BatchedExample(TypedDict, total=False):
@@ -35,6 +37,8 @@ class UnbatchedViews(TypedDict, total=False):
     near: Float[Tensor, " _"]
     far: Float[Tensor, " _"]
     index: Int64[Tensor, " _"]
+    depth: Float[Tensor, "_ height width"] | None
+    mask: Float[Tensor, "_ 1 height width"] | None
 
 
 class UnbatchedExample(TypedDict, total=False):

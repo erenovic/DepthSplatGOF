@@ -43,7 +43,7 @@ class Camera(nn.Module):
             near: Float[Tensor, "1"],
             far: Float[Tensor, "1"],
             data_device: torch.device,
-            gt_alpha_mask: Float[Tensor, "h w"] | None = None,
+            gt_alpha_mask: Float[Tensor, "1 h w"] | None = None,
             trans=np.array([0.0, 0.0, 0.0]), 
             scale=1.0
         ):

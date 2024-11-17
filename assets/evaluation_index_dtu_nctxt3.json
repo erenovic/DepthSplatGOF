@@ -1,641 +1,339 @@
 {
-    "scan1_train_00": {
+    "scan1_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan1_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan1_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan1_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan8_train_00": {
+    "scan8_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan8_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan8_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan8_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan21_train_00": {
+    "scan21_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan21_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan21_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan21_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan30_train_00": {
+    "scan24_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan30_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan30_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan30_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan31_train_00": {
+    "scan30_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan31_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan31_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan31_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan34_train_00": {
+    "scan31_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan34_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan34_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan34_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan38_train_00": {
+    "scan34_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan38_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan38_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan38_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan40_train_00": {
+    "scan37_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan40_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan40_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan40_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan41_train_00": {
+    "scan38_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan41_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan41_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan41_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan45_train_00": {
+    "scan40_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan45_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan45_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan45_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan55_train_00": {
+    "scan41_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan55_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan55_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan55_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan63_train_00": {
+    "scan45_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan63_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan63_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan63_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan82_train_00": {
+    "scan55_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan82_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan82_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan82_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan103_train_00": {
+    "scan63_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan103_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan103_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan103_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan110_train_00": {
+    "scan65_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
-        ]
-    },
-    "scan110_train_01": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            24
-        ]
-    },
-    "scan110_train_02": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
-            23
-        ]
-    },
-    "scan110_train_03": {
-        "context": [
-            33,
-            31,
-            43
-        ],
-        "target": [
+            32,
+            24,
+            23,
             44
         ]
     },
-    "scan114_train_00": {
+    "scan69_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            32
+            32,
+            24,
+            23,
+            44
         ]
     },
-    "scan114_train_01": {
+    "scan82_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            24
+            32,
+            24,
+            23,
+            44
         ]
     },
-    "scan114_train_02": {
+    "scan83_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
-            23
+            32,
+            24,
+            23,
+            44
         ]
     },
-    "scan114_train_03": {
+    "scan97_00": {
         "context": [
             33,
             31,
             43
         ],
         "target": [
+            32,
+            24,
+            23,
+            44
+        ]
+    },
+    "scan103_00": {
+        "context": [
+            33,
+            31,
+            43
+        ],
+        "target": [
+            32,
+            24,
+            23,
+            44
+        ]
+    },
+    "scan105_00": {
+        "context": [
+            33,
+            31,
+            43
+        ],
+        "target": [
+            32,
+            24,
+            23,
+            44
+        ]
+    },
+    "scan106_00": {
+        "context": [
+            33,
+            31,
+            43
+        ],
+        "target": [
+            32,
+            24,
+            23,
+            44
+        ]
+    },
+    "scan110_00": {
+        "context": [
+            33,
+            31,
+            43
+        ],
+        "target": [
+            32,
+            24,
+            23,
+            44
+        ]
+    },
+    "scan114_00": {
+        "context": [
+            33,
+            31,
+            43
+        ],
+        "target": [
+            32,
+            24,
+            23,
+            44
+        ]
+    },
+    "scan118_00": {
+        "context": [
+            33,
+            31,
+            43
+        ],
+        "target": [
+            32,
+            24,
+            23,
+            44
+        ]
+    },
+    "scan122_00": {
+        "context": [
+            33,
+            31,
+            43
+        ],
+        "target": [
+            32,
+            24,
+            23,
             44
         ]
     }

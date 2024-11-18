@@ -63,7 +63,7 @@ def get_frustum_mask(
     u, v = uv_points[:, :, 0], uv_points[:, :, 1]
 
     # Apply frustum mask
-    mask = torch.any(cull_near_fars & (u >= 0) & (u <= 1) & (v >= 0) & (v <= 1), dim=0)
+    mask = torch.any(cull_near_fars & (u >= 0) & (u < 1) & (v >= 0) & (v < 1), dim=0)
     return mask
     
 
@@ -117,6 +117,7 @@ def get_tetra_points(
 
     # Mask out vertices outside of context views
     vertex_mask = get_frustum_mask(vertices, view_ids, cameras, near, far)
+    # vertex_mask = torch.ones(vertices.shape[0], dtype=torch.bool, device="cuda")
     return vertices[vertex_mask], vertices_scale[vertex_mask]
 
 

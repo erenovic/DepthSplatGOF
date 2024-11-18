@@ -28,17 +28,13 @@ def center_crop(
     intrinsics: Float[Tensor, "*#batch 3 3"],
     shape: tuple[int, int],
     depths: None | Float[Tensor, "*#batch h w"],
-) -> (
-    tuple[
-        Float[Tensor, "*#batch c h_out w_out"],  # updated images
-        Float[Tensor, "*#batch 3 3"],  # updated intrinsics
-    ]
-    | tuple[
-        Float[Tensor, "*#batch c h_out w_out"],  # updated images
-        Float[Tensor, "*#batch 3 3"],  # updated intrinsics
-        Float[Tensor, "*#batch h_out w_out"],  # updated depths
-    ]
-):
+    masks: None | Float[Tensor, "*#batch 1 h w"]
+) -> tuple[
+    Float[Tensor, "*#batch c h_out w_out"],  # updated images
+    Float[Tensor, "*#batch 3 3"],  # updated intrinsics
+    Float[Tensor, "*#batch h_out w_out"] | None,  # updated depths
+    Float[Tensor, "*#batch 1 h_out w_out"] | None,  # updated masks
+]:
     *_, h_in, w_in = images.shape
     h_out, w_out = shape
 
@@ -50,15 +46,17 @@ def center_crop(
     images = images[..., :, row : row + h_out, col : col + w_out]
 
     # Adjust the intrinsics to account for the cropping.
-    intrinsics = intrinsics.clone()
-    intrinsics[..., 0, 0] *= w_in / w_out  # fx
-    intrinsics[..., 1, 1] *= h_in / h_out  # fy
+    new_intrinsics = intrinsics.clone()
+    new_intrinsics[..., 0, 0] *= w_in / w_out  # fx
+    new_intrinsics[..., 1, 1] *= h_in / h_out  # fy
 
     if depths is not None:
-        depths = depths[..., :, row : row + h_out, col : col + w_out]
-        return images, intrinsics, depths
+        depths = depths[..., row : row + h_out, col : col + w_out]
+    
+    if masks is not None:
+        masks = masks[..., :, row : row + h_out, col : col + w_out]
 
-    return images, intrinsics
+    return images, new_intrinsics, depths, masks
 
 
 def rescale_and_crop(
@@ -66,17 +64,13 @@ def rescale_and_crop(
     intrinsics: Float[Tensor, "*#batch 3 3"],
     shape: tuple[int, int],
     depths: None | Float[Tensor, "*#batch h w"],
-) -> (
-    tuple[
-        Float[Tensor, "*#batch c h_out w_out"],  # updated images
-        Float[Tensor, "*#batch 3 3"],  # updated intrinsics
-    ]
-    | tuple[
-        Float[Tensor, "*#batch c h_out w_out"],  # updated images
-        Float[Tensor, "*#batch 3 3"],  # updated intrinsics
-        Float[Tensor, "*#batch h_out w_out"],  # updated depths
-    ]
-):
+    masks: None | Float[Tensor, "*#batch 1 h w"]
+) -> tuple[
+    Float[Tensor, "*#batch c h_out w_out"],  # updated images
+    Float[Tensor, "*#batch 3 3"],  # updated intrinsics
+    Float[Tensor, "*#batch 1 h_out w_out"] | None,  # updated masks
+    Float[Tensor, "*#batch h_out w_out"] | None,  # updated depths
+]:
     *_, h_in, w_in = images.shape
     h_out, w_out = shape
     assert h_out <= h_in and w_out <= w_in
@@ -93,6 +87,15 @@ def rescale_and_crop(
     images = torch.stack([rescale(image, (h_scaled, w_scaled)) for image in images])
     images = images.reshape(*batch, c, h_scaled, w_scaled)
 
+    if masks is not None:
+        masks = F.interpolate(
+            masks.float(),
+            size=(h_scaled, w_scaled),
+            mode="bilinear",
+            align_corners=True,
+        )
+        masks = (masks > 0.5).float()
+
     # reshape and crop depth as well when available
     if depths is not None:
         depths = F.interpolate(
@@ -102,12 +105,14 @@ def rescale_and_crop(
             align_corners=True,
         ).squeeze(1)
 
-    return center_crop(images, intrinsics, shape, depths=depths)
+    return center_crop(images, intrinsics, shape, depths=depths, masks=masks)
 
 
 def apply_crop_shim_to_views(views: AnyViews, shape: tuple[int, int]) -> AnyViews:
-    images, intrinsics = rescale_and_crop(
-        views["image"], views["intrinsics"], shape, depths=None
+    images, intrinsics, depths, masks = rescale_and_crop(
+        views["image"], views["intrinsics"], shape, 
+        depths=views.get("depth", None), 
+        masks=views.get("mask", None)
     )
     return {
         **views,

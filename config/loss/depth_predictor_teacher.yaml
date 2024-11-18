@@ -1,5 +1,5 @@
 depth_predictor_teacher:
-  weight: 0.01
+  weight: 0.1
   apply_after_step: 0
   warmup_steps: -1
   has_weight_schedule: false

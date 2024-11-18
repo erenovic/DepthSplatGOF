@@ -23,7 +23,6 @@ with install_import_hook(
     from src.global_cfg import set_cfg
     
     from src.dataset.camera import Camera, patch_shim
-    from src.model.decoder.decoder import DecoderOutput
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
     from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.model.types import Gaussians
@@ -32,7 +31,6 @@ with install_import_hook(
     from src.visualization.layout import hcat, vcat, add_border
     from src.visualization.annotation import add_label
     from src.misc.image_io import prep_image
-    from src.visualization.vis_entropy import entropy_map
     from src.visualization.vis_depth import depth_map, viz_depth_tensor
     from src.evaluation.metrics import compute_psnr, compute_ssim, compute_lpips
 
@@ -180,7 +178,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         "n_frames": 0
     }
 
-    for (ctxt_cameras, tgt_cameras, mesh_cameras, test_num) in dataset:
+    for iteration, (ctxt_cameras, tgt_cameras, mesh_cameras, test_num) in enumerate(dataset, 1):
         ctxt_cameras = patch_shim(
             ctxt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
@@ -190,10 +188,12 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         mesh_cameras = patch_shim(
             mesh_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
+
+        print(f" -- Near: {ctxt_cameras[0].znear.item()}, Far: {ctxt_cameras[0].zfar.item()}")
         
         scene = "_".join(ctxt_cameras[0].image_name.split("_")[:-1])
         scene_id_w_test_num = f"{scene}_{test_num}"
-        print(cyan(f"Reconstructing scene {scene_id_w_test_num}..."))
+        print(cyan(f"{iteration}. Reconstructing scene {scene_id_w_test_num}..."))
 
         save_dir = root_save_dir / scene / test_num
         makedirs(save_dir, exist_ok=True)

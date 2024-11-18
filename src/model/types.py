@@ -125,7 +125,12 @@ class Gaussians:
                         np.asarray(plydata.elements[0]["z"])),  axis=1)
         opacities = np.asarray(plydata.elements[0]["opacity"])[..., np.newaxis]
 
-        filter_3D = np.asarray(plydata.elements[0]["filter_3D"])[..., np.newaxis]
+        try:
+            filter_3D = np.asarray(plydata.elements[0]["filter_3D"])[..., np.newaxis]
+            filter_3D = torch.tensor(filter_3D[..., 0], dtype=torch.float, device=device).unsqueeze(0)
+        except ValueError:
+            print("No filter_3D attribute found in the ply file. Setting it to None.")
+            filter_3D = None
 
         features_dc = np.zeros((xyz.shape[0], 3, 1))
         features_dc[:, 0, 0] = np.asarray(plydata.elements[0]["f_dc_0"])
@@ -177,7 +182,6 @@ class Gaussians:
         rots = torch.nn.functional.normalize(
             torch.tensor(rots, dtype=torch.float, device=device)
         )
-        filter_3D = torch.tensor(filter_3D[..., 0], dtype=torch.float, device=device)
 
         return cls(
             means=torch.tensor(xyz, dtype=torch.float, device=device).unsqueeze(0),
@@ -186,8 +190,9 @@ class Gaussians:
             opacities=opacities.unsqueeze(0),
             scales=scales.unsqueeze(0),
             rotations=rots.unsqueeze(0),
-            filter_3D=filter_3D.unsqueeze(0),
+            filter_3D=filter_3D,
             mask=None,
+            view_ids=None
         )
 
     def export_ply(self, path: Path):
@@ -222,3 +227,13 @@ class Gaussians:
         print(
             cyan(f"Exported {means.shape[0]} gaussians to {path}")
         )
+
+    def merge(self, new_gaussians: "Gaussians") -> "Gaussians":
+        self.means = torch.cat([self.means, new_gaussians.means], dim=1)
+        self.harmonics = torch.cat([self.harmonics, new_gaussians.harmonics], dim=1)
+        self.opacities = torch.cat([self.opacities, new_gaussians.opacities], dim=1)
+        self.scales = torch.cat([self.scales, new_gaussians.scales], dim=1)
+        self.rotations = torch.cat([self.rotations, new_gaussians.rotations], dim=1)
+
+    def __len__(self) -> int:
+        return self.means.shape[1]

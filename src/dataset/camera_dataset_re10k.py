@@ -169,11 +169,12 @@ class CameraDatasetRE10k(IterableDataset):
                     )
                     continue
 
-                images, intrinsics = rescale_and_crop(
+                images, intrinsics, depths, masks = rescale_and_crop(
                     images, 
                     intrinsics, 
                     tuple(self.cfg.image_shape),
-                    depths=None
+                    depths=None,
+                    masks=None
                 )
 
                 ctxt_cameras = []
@@ -183,20 +184,19 @@ class CameraDatasetRE10k(IterableDataset):
                 near = torch.Tensor([self.near]).to(images.device)
                 far = torch.Tensor([self.far]).to(images.device)
 
-                for camera_index in task_indices:
-                    index = camera_index - min(task_indices)
-
+                for order, camera_index in enumerate(task_indices):
+                    
                     cam = Camera(
                         colmap_id=f"{camera_index:04d}",
                         image_name=f"{scene}_{camera_index:04d}",
                         uid=camera_index,
                         near=near, far=far,
                         data_device=images.device,
-                        image=images[index],
-                        raw_image_shape=raw_image_shapes[index],
-                        extrinsics=extrinsics[index],
-                        intrinsics=intrinsics[index],
-                        gt_alpha_mask=None
+                        image=images[order],
+                        raw_image_shape=raw_image_shapes[order],
+                        extrinsics=extrinsics[order],
+                        intrinsics=intrinsics[order],
+                        gt_alpha_mask=masks[order] if masks is not None else None
                     ).to(images.device)
 
                     if camera_index in context_indices:

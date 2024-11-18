@@ -202,11 +202,12 @@ class CameraDatasetDTU(IterableDataset):
                     )
                     continue
 
-                images, intrinsics = rescale_and_crop(
+                images, intrinsics, depths, masks = rescale_and_crop(
                     images, 
                     intrinsics, 
                     tuple(self.cfg.image_shape),
-                    depths=None
+                    depths=None,
+                    masks=None
                 )
 
                 ctxt_cameras = []

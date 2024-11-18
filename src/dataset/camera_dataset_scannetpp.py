@@ -201,11 +201,12 @@ class CameraDatasetScannetPP(IterableDataset):
             intrinsics = intrinsics[all_indices].to(images.device)
             extrinsics = extrinsics[all_indices].to(images.device)
 
-            images, intrinsics = rescale_and_crop(
+            images, intrinsics, depths, masks = rescale_and_crop(
                 images, 
                 intrinsics, 
                 tuple(self.cfg.image_shape),
-                depths=None
+                depths=None,
+                masks=None
             )
 
             ctxt_cameras = []
@@ -227,7 +228,7 @@ class CameraDatasetScannetPP(IterableDataset):
                     raw_image_shape=raw_image_shapes[order],
                     extrinsics=extrinsics[order],
                     intrinsics=intrinsics[order],
-                    gt_alpha_mask=None
+                    gt_alpha_mask=masks[order] if masks is not None else None,
                 ).to(images.device)
 
                 if camera_index in context_indices:

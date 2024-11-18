@@ -102,130 +102,134 @@ class CameraDatasetScannet(IterableDataset):
                 if chunk_index % worker_info.num_workers == worker_info.id
             ]
 
-        for sample in self.scenes:
-            scene = sample.name
+        for scene_id_w_test_num in self.scene_ids:
+            scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
+            test_num = scene_id_w_test_num.split("_")[-1]
 
-            if scene not in self.scene_ids:
-                continue
-            
-            # depth_paths = self.get_data_paths("depth", sample)
-            image_paths = self.get_data_paths("color", sample)
-
-            sample_image = self.convert_images(image_paths[:1])[0]
-
-            intrinsics, _, extrinsics = self.convert_poses(
-                sample, tuple(sample_image.shape[-2:]), tuple(sample_image.shape[-2:])
-            )
-
-            # A small hack with a while loop to keep sampling new indices
-            # until we get a valid sample
-            while True:
-                try:
-                    context_indices, target_indices = self.view_sampler.sample(
-                        scene,
-                        extrinsics,
-                        intrinsics,
-                    )
-                    context_indices = context_indices.tolist()
-                    target_indices = target_indices.tolist()
-
-                    # Check if context or target extrinsics have any infinite value
-                    # Some samples have missing data, we skip those
-                    if torch.isinf(extrinsics[context_indices]).any():
-                        continue
-                    if torch.isinf(extrinsics[target_indices]).any():
-                        continue
-                    if torch.isnan(extrinsics[context_indices]).any():
-                        continue
-                    if torch.isnan(extrinsics[target_indices]).any():
-                        continue
-                    
-                    if self.cfg.is_finetuning:
-                        # If we are finetuning, pick all cameras
-                        task_indices = torch.arange(len(extrinsics)).tolist()
-                    else: 
-                        # Apply adaptive choice for cameras
-                        combined_measure, _, t_measure = pose_distance(
-                            extrinsics[context_indices], extrinsics
-                        )
-
-                        # Sample context indices from combined_measure row-wise
-                        context_index_matrix = torch.tensor(context_indices).repeat(len(context_indices), 1)
-                        combined_measure_upper_threshold = torch.gather(
-                            combined_measure, dim=1, index=context_index_matrix
-                        ).max(dim=1, keepdim=True).values
-                        t_measure_upper_threshold = torch.gather(
-                            t_measure, dim=1, index=context_index_matrix
-                        ).max(dim=1, keepdim=True).values
-
-                        mask = (
-                            (combined_measure <= combined_measure_upper_threshold) &
-                            (t_measure <= t_measure_upper_threshold)
-                        )
-                        mask = torch.all(mask, dim=0)
-                        task_indices = torch.where(mask)[0].tolist()
-
-                    print(cyan(f"Context indices: {context_indices}"))
-                    print(cyan(f"Target indices: {target_indices}"))
-                    print(cyan(f"Task indices: {task_indices}"))
-
-                    break
-
-                except ValueError:
-                    # Skip because the example doesn't have enough frames.
+            for scene_path in self.scenes:
+                if scene_id != scene_path.name:
                     continue
 
-            # Load the images.
-            all_indices = list(set(task_indices + context_indices + target_indices))
-            images = [image_paths[index] for index in all_indices]
-            images = self.convert_images(images).to(torch.device("cuda"))
+                # depth_paths = self.get_data_paths("depth", sample)
+                image_paths = self.get_data_paths("color", scene_path)
 
-            # Crop 10 pixels from sides of Scannet images because it has black borders
-            images = crop_sides(images, 10)
+                sample_image = self.convert_images(image_paths[:1])[0]
 
-            raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
+                intrinsics, _, extrinsics = self.convert_poses(
+                    scene_path, 
+                    tuple(sample_image.shape[-2:]), 
+                    tuple(sample_image.shape[-2:])
+                )
 
-            intrinsics = intrinsics[all_indices].to(images.device)
-            extrinsics = extrinsics[all_indices].to(images.device)
+                # A small hack with a while loop to keep sampling new indices
+                # until we get a valid sample
+                while True:
+                    try:
+                        context_indices, target_indices = self.view_sampler.sample(
+                            scene_id_w_test_num,
+                            extrinsics,
+                            intrinsics,
+                        )
+                        context_indices = context_indices.tolist()
+                        target_indices = target_indices.tolist()
 
-            images, intrinsics = rescale_and_crop(
-                images, 
-                intrinsics, 
-                tuple(self.cfg.image_shape),
-                depths=None
-            )
+                        # Check if context or target extrinsics have any infinite value
+                        # Some samples have missing data, we skip those
+                        if torch.isinf(extrinsics[context_indices]).any():
+                            continue
+                        if torch.isinf(extrinsics[target_indices]).any():
+                            continue
+                        if torch.isnan(extrinsics[context_indices]).any():
+                            continue
+                        if torch.isnan(extrinsics[target_indices]).any():
+                            continue
+                        
+                        if self.cfg.is_finetuning:
+                            # If we are finetuning, pick all cameras
+                            task_indices = torch.arange(len(extrinsics)).tolist()
+                        else: 
+                            # Apply adaptive choice for cameras
+                            combined_measure, _, t_measure = pose_distance(
+                                extrinsics[context_indices], extrinsics
+                            )
 
-            ctxt_cameras = []
-            tgt_cameras = []
-            task_cameras = []
+                            # Sample context indices from combined_measure row-wise
+                            context_index_matrix = torch.tensor(context_indices).repeat(len(context_indices), 1)
+                            combined_measure_upper_threshold = torch.gather(
+                                combined_measure, dim=1, index=context_index_matrix
+                            ).max(dim=1, keepdim=True).values
+                            t_measure_upper_threshold = torch.gather(
+                                t_measure, dim=1, index=context_index_matrix
+                            ).max(dim=1, keepdim=True).values
 
-            near = torch.Tensor([self.near]).to(images.device)
-            far = torch.Tensor([self.far]).to(images.device)
+                            mask = (
+                                (combined_measure <= combined_measure_upper_threshold) &
+                                (t_measure <= t_measure_upper_threshold)
+                            )
+                            mask = torch.all(mask, dim=0)
+                            task_indices = torch.where(mask)[0].tolist()
 
-            for order, camera_index in enumerate(all_indices):
-                
-                cam = Camera(
-                    colmap_id=f"{camera_index:04d}",
-                    image_name=f"{scene}_{camera_index:04d}",
-                    uid=camera_index,
-                    near=near, far=far,
-                    data_device=images.device,
-                    image=images[order],
-                    raw_image_shape=raw_image_shapes[order],
-                    extrinsics=extrinsics[order],
-                    intrinsics=intrinsics[order],
-                    gt_alpha_mask=None
-                ).to(images.device)
+                        print(cyan(f"Context indices: {context_indices}"))
+                        print(cyan(f"Target indices: {target_indices}"))
+                        print(cyan(f"Task indices: {task_indices}"))
 
-                if camera_index in context_indices:
-                    ctxt_cameras.append(cam)
-                if camera_index in target_indices:
-                    tgt_cameras.append(cam)
-                
-                task_cameras.append(cam)
+                        break
 
-            test_num = "00"
-            yield ctxt_cameras, tgt_cameras, task_cameras, test_num
+                    except ValueError:
+                        # Skip because the example doesn't have enough frames.
+                        continue
+
+                # Load the images.
+                all_indices = list(set(task_indices + context_indices + target_indices))
+                images = [image_paths[index] for index in all_indices]
+                images = self.convert_images(images).to(torch.device("cuda"))
+
+                # Crop 10 pixels from sides of Scannet images because it has black borders
+                images = crop_sides(images, 10)
+
+                raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
+
+                intrinsics = intrinsics[all_indices].to(images.device)
+                extrinsics = extrinsics[all_indices].to(images.device)
+
+                images, intrinsics, depths, masks = rescale_and_crop(
+                    images, 
+                    intrinsics, 
+                    tuple(self.cfg.image_shape),
+                    depths=None,
+                    masks=None
+                )
+
+                ctxt_cameras = []
+                tgt_cameras = []
+                task_cameras = []
+
+                near = torch.Tensor([self.near]).to(images.device)
+                far = torch.Tensor([self.far]).to(images.device)
+
+                for order, camera_index in enumerate(all_indices):
+                    
+                    cam = Camera(
+                        colmap_id=f"{camera_index:04d}",
+                        image_name=f"{scene_id}_{camera_index:04d}",
+                        uid=camera_index,
+                        near=near, far=far,
+                        data_device=images.device,
+                        image=images[order],
+                        raw_image_shape=raw_image_shapes[order],
+                        extrinsics=extrinsics[order],
+                        intrinsics=intrinsics[order],
+                        gt_alpha_mask=masks[order] if masks is not None else None
+                    ).to(images.device)
+
+                    if camera_index in context_indices:
+                        ctxt_cameras.append(cam)
+                    if camera_index in target_indices:
+                        tgt_cameras.append(cam)
+                    
+                    task_cameras.append(cam)
+
+                yield ctxt_cameras, tgt_cameras, task_cameras, test_num
 
     @classmethod
     def convert_poses(
@@ -305,3 +309,67 @@ class CameraDatasetScannet(IterableDataset):
         if not match:
             return math.inf
         return int(match.groups()[0])
+    
+    def get_scene_cameras(self, scene: str, view_ids: list[int]):
+
+        scene_path_candidates = [path for path in self.scenes if scene in path.name]
+
+        assert len(scene_path_candidates) == 1, f"Scene {scene} not found in dataset"
+        scene_path = scene_path_candidates[0]
+
+        # depth_paths = self.get_data_paths("depth", sample)
+        image_paths = self.get_data_paths("color", scene_path)
+
+        sample_image = self.convert_images(image_paths[:1])[0]
+
+        intrinsics, _, extrinsics = self.convert_poses(
+            scene_path, 
+            tuple(sample_image.shape[-2:]), 
+            tuple(sample_image.shape[-2:])
+        )
+
+        # Load the images.
+        # all_indices = view_ids
+        all_indices = [idx for idx in range(len(extrinsics))]
+        
+        images = [image_paths[index] for index in all_indices]
+        images = self.convert_images(images).to(torch.device("cuda"))
+
+        # Crop 10 pixels from sides of Scannet images because it has black borders
+        images = crop_sides(images, 10)
+        
+        raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
+
+        intrinsics = intrinsics[all_indices].to(images.device)
+        extrinsics = extrinsics[all_indices].to(images.device)
+
+        images, intrinsics, depths, masks = rescale_and_crop(
+            images, 
+            intrinsics, 
+            tuple(self.cfg.image_shape),
+            depths=None,
+            masks=None
+        )
+
+        cameras = []
+
+        near = torch.Tensor([self.near]).to(images.device)
+        far = torch.Tensor([self.far]).to(images.device)
+
+        for order, camera_index in enumerate(all_indices):
+            cam = Camera(
+                colmap_id=f"{camera_index:04d}",
+                image_name=f"{scene}_{camera_index:04d}",
+                uid=camera_index,
+                near=near, far=far,
+                data_device=images.device,
+                image=images[order],
+                raw_image_shape=raw_image_shapes[order],
+                extrinsics=extrinsics[order],
+                intrinsics=intrinsics[order],
+                gt_alpha_mask=masks[order] if masks is not None else None
+            ).to(images.device)
+
+            cameras.append(cam)
+
+        return cameras

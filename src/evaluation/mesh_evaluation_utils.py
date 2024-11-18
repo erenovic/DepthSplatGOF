@@ -53,6 +53,35 @@ def best_fit_transform(A: np.ndarray, B: np.ndarray) -> tuple[np.ndarray, np.nda
     return T, R, t
 
 
+def transform_cameras(extrinsics, intrinsics, scale, r, t):
+    """
+    Transform the camera parameters based on the scale, rotation, and translation applied
+    to the point cloud.
+    Args:
+        extrinsics (np.ndarray): Camera extrinsics.
+        intrinsics (np.ndarray): Camera intrinsics.
+        scale (float): Scale applied to the point cloud.
+        r (np.ndarray): Rotation applied to the point cloud.
+        t (np.ndarray): Translation applied to the point cloud.
+    """
+    # Move cameras according to scale, rotation and translation
+    rotation = extrinsics[:, :3, :3]
+    translation = extrinsics[:, :3, 3]
+
+    new_translation = translation * scale
+    new_translation = new_translation @ r.T + t
+    
+    new_rotation = r[np.newaxis, :, :] @ rotation
+
+    transformed_extrinsics = np.eye(4).reshape(1, 4, 4).repeat(len(extrinsics), axis=0)
+    transformed_extrinsics[:, :3, :3] = new_rotation
+    transformed_extrinsics[:, :3, 3] = new_translation
+
+    transformed_intrinsics = intrinsics * scale
+
+    return transformed_extrinsics, transformed_intrinsics
+
+
 def sample_single_tri(
     input_: tuple[float, float, np.ndarray, np.ndarray, np.ndarray]
 ) -> np.ndarray:
@@ -76,11 +105,7 @@ def sample_single_tri(
     return q
 
 
-def downsample_point_cloud(data_pcd: np.ndarray, thresh: float) -> np.ndarray:
-    # Shuffle the point order
-    shuffle_rng = np.random.default_rng()
-    shuffle_rng.shuffle(data_pcd, axis=0)
-
+def get_downsample_mask(data_pcd: np.ndarray, thresh: float) -> np.ndarray:
     # Fit nearest neighbors engine and downsample the points
     nn_engine = skln.NearestNeighbors(n_neighbors=1, radius=thresh, algorithm='kd_tree', n_jobs=-1)
     nn_engine.fit(data_pcd)
@@ -92,13 +117,11 @@ def downsample_point_cloud(data_pcd: np.ndarray, thresh: float) -> np.ndarray:
             mask[idxs] = 0
             mask[curr] = 1
             
-    data_down = data_pcd[mask]
-    return data_down
+    # data_down = data_pcd[mask]
+    return mask
 
 
-def get_estimated_mesh_points(data_path: Path, thresh: float) -> np.ndarray:
-    data_mesh = o3d.io.read_triangle_mesh(str(data_path))
-
+def get_estimated_mesh_points(data_mesh: o3d.geometry.TriangleMesh, thresh: float) -> np.ndarray:
     # Get the vertices and triangles
     vertices = np.asarray(data_mesh.vertices)
     triangles = np.asarray(data_mesh.triangles)
@@ -137,6 +160,7 @@ def get_estimated_mesh_points(data_path: Path, thresh: float) -> np.ndarray:
     new_pts = np.concatenate(new_pts, axis=0)
     data_pcd = np.concatenate([vertices, new_pts], axis=0)
 
+    print(f"Original points number: {vertices.shape[0]}")
     print(f"New points number: {new_pts.shape[0]}")
     print(f"Total points number: {data_pcd.shape[0]}")
     

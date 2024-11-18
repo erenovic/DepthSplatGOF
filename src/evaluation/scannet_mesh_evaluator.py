@@ -19,24 +19,31 @@ class ScannetMeshEvaluator(MeshEvaluator):
 
         self.stl_pcd = stl
 
-    def scale_points(
-        self, estimated_points: np.ndarray, gt_points: np.ndarray
-    ) -> np.ndarray:
-        return estimated_points
-    
-    def get_best_fit_transform(
-        self, estimated_points: np.ndarray, gt_points: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
-        return np.eye(4), np.eye(4)
+    def set_observation_mask(self, scan_idx: int):
+        print("No observation mask for Scannet")
+        # Calculate the ground truth bounding box
+        bounding_box_stl = np.array(
+            [self.stl_pcd.min(axis=0).tolist(), self.stl_pcd.max(axis=0).tolist()]
+        )
+        self.BB = bounding_box_stl
+        self.Res = 1.0
+        
+    def set_above_plane_mask(self, scan_idx: int):
+        print("No above plane mask for Scannet")
+        self.above_mask = np.ones_like(self.stl_pcd[:, :1], dtype=bool)
 
-    @classmethod
+    def load_calibration_points(self, scene_dir: Path, camera_positions: np.ndarray):
+        return camera_positions.copy()
+
     def get_gt(
-        cls,
-        gt_scene_dirs: list[Path], 
+        self,
+        dataset_dir: Path, 
         scene_id: str, 
         scene_dir: Path, 
         context_view_ids: list[int | str]
     ):
+        gt_scene_dirs = [Path(p) for p in sorted(dataset_dir.glob("*"))]
+
         # Find the GT scene directory and mesh path
         gt_scene_candidate_dirs = [
             gt_scene_dir 

@@ -45,6 +45,13 @@ class TrainerCfg:
 
 
 @dataclass
+class ViewerCfg:
+    use_model: bool
+    ply_dir: Optional[Path]
+    sh_degree: int
+
+
+@dataclass
 class RootCfg:
     wandb: dict
     mode: Literal["train", "test"]
@@ -102,3 +109,7 @@ def load_typed_root_config(cfg: DictConfig) -> RootCfg:
         RootCfg,
         {list[LossCfgWrapper]: separate_loss_cfg_wrappers},
     )
+
+
+def load_typed_viewer_config(cfg: DictConfig) -> ViewerCfg:
+    return load_typed_config(cfg, ViewerCfg)

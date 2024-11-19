@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from src.evaluation.mesh_evaluator import MeshEvaluationCfg
+from src.mesh_evaluation.mesh_evaluator import MeshEvaluationCfg
 
 
 @dataclass

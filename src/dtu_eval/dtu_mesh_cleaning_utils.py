@@ -198,6 +198,11 @@ def clean_points_by_mask(
 ):
     mask_path = DTU_DIR / f"scan{scan}" / "mask"
     mask_list = sorted(mask_path.glob("*.png"))
+    
+    if len(mask_list) == 0:
+        print(f"--> No mask found in {mask_path}. Applying no mask to points")
+        return np.ones(len(points)) > 0.
+
     # Remove files starting with "._"
     mask_list = [mask for mask in mask_list if not mask.name.startswith("._")]
     mask_list = [str(mask) for mask in mask_list]
@@ -218,6 +223,8 @@ def clean_points_by_mask(
         pts_u, pts_v = get_pts_image(points, intrinsics[i], extrinsics[i], img_shape)
         pts_image = np.stack([pts_u, pts_v], axis=1)
         pts_image = pts_image.astype(np.int32) + 1
+
+        breakpoint()
 
         mask_image = cv.imread(mask_list[i])
         kernel_size = mask_dilated_size  # default 101
@@ -274,6 +281,7 @@ def clean_mesh_faces_by_mask(
         minimal_vis, 
         mask_dilated_size
     )
+
     indexes = np.ones(len(old_vertices)) * -1
     indexes = indexes.astype(np.int64)
     indexes[np.where(mask)] = np.arange(len(np.where(mask)[0]))

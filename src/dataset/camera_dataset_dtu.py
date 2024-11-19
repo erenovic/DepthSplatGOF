@@ -223,3 +223,20 @@ class CameraDatasetDTU(CameraDataset):
                 # Merge the root's index into the main index.
                 merged_index = {**merged_index, **index}
         return merged_index
+    
+    @classmethod
+    def rescale_vertices(cls, vertices):
+        """
+        The conversion of data from MVS dataset scales the extrinsics matrix last column
+        (camera position) by (1. / 200). This function rescales the vertices to the original scale.
+        """
+        return vertices * 200.0
+    
+    @classmethod
+    def rescale_extrinsics(cls, extrinsics):
+        """
+        The conversion of data from MVS dataset scales the extrinsics matrix last column
+        (camera position) by (1. / 200). This function rescales the extrinsics to the original scale.
+        """
+        extrinsics[:, :, -1] *= 200.0
+        return extrinsics

@@ -1,7 +1,7 @@
 defaults:
   - view_sampler: bounded
 
-name: dtu
+name: camera_dtu
 roots: [datasets/mvs_training/dtu_chunks]
 make_baseline_1: false
 augment: true
@@ -14,8 +14,8 @@ baseline_epsilon: 1e-3
 max_fov: 100.0
 
 skip_bad_shape: true
-near: 0.4
-far: 4.0
+near: 2.125
+far: 4.525
 baseline_scale_bounds: true
 shuffle_val: true
 test_len: -1

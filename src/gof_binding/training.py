@@ -23,7 +23,7 @@ from pytorch_lightning.loggers import WandbLogger
 
 from src.misc.TensorboardLogger import TensorboardLogger
 from src.gof_binding.scene.gaussian_model import GaussianModel
-from src.gof_binding.finetuning_config import FinetuningCfg
+from src.config.finetuning_config import FinetuningCfg
 from src.gof_binding.utils.loss_utils import l1_loss, ssim, psnr
 from src.model.decoder.gof_render import render
 from src.dataset.camera import Camera

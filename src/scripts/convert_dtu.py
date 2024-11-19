@@ -72,24 +72,25 @@ def read_cam_file(filename):
 
 def get_example_keys(stage: Literal["test", "train"]) -> list[str]:
     """ Extracted from: https://github.com/donydchen/matchnerf/blob/main/configs/dtu_meta/val_all.txt """
-    keys = [
-        "scan1_train",
-        "scan8_train",
-        "scan21_train",
-        "scan30_train",
-        "scan31_train",
-        "scan34_train",
-        "scan38_train",
-        "scan40_train",
-        "scan41_train",
-        "scan45_train",
-        "scan55_train",
-        "scan63_train",
-        "scan82_train",
-        "scan103_train",
-        "scan110_train",
-        "scan114_train",
-    ]
+    # keys = [
+    #     "scan1_train",
+    #     "scan8_train",
+    #     "scan21_train",
+    #     "scan30_train",
+    #     "scan31_train",
+    #     "scan34_train",
+    #     "scan38_train",
+    #     "scan40_train",
+    #     "scan41_train",
+    #     "scan45_train",
+    #     "scan55_train",
+    #     "scan63_train",
+    #     "scan82_train",
+    #     "scan103_train",
+    #     "scan110_train",
+    #     "scan114_train",
+    # ]
+    keys = [f"scan{i}_train" for i in range(1, 128+1)]
     print(f"Found {len(keys)} keys.")
     return keys
 
@@ -192,28 +193,32 @@ if __name__ == "__main__":
             chunk = []
 
         for key in keys:
-            image_dir = INPUT_IMAGE_DIR / "Rectified" / key
-            num_bytes = get_size(image_dir) // 7
+            try:
+                print(f"Processing {key}...")
+                image_dir = INPUT_IMAGE_DIR / "Rectified" / key
+                num_bytes = get_size(image_dir) // 7
 
-            # Read images and metadata.
-            images = load_images(image_dir)
-            example = load_metadata(intrinsics, world2cams)
+                # Read images and metadata.
+                images = load_images(image_dir)
+                example = load_metadata(intrinsics, world2cams)
 
-            # Merge the images into the example.
-            example["images"] = [
-                images[timestamp.item()] for timestamp in example["timestamps"]
-            ]
-            assert len(images) == len(example["timestamps"])
+                # Merge the images into the example.
+                example["images"] = [
+                    images[timestamp.item()] for timestamp in example["timestamps"]
+                ]
+                assert len(images) == len(example["timestamps"])
 
-            # Add the key to the example.
-            example["key"] = key
+                # Add the key to the example.
+                example["key"] = key
 
-            print(f"    Added {key} to chunk ({num_bytes / 1e6:.2f} MB).")
-            chunk.append(example)
-            chunk_size += num_bytes
+                print(f"    Added {key} to chunk ({num_bytes / 1e6:.2f} MB).")
+                chunk.append(example)
+                chunk_size += num_bytes
 
-            if chunk_size >= TARGET_BYTES_PER_CHUNK:
-                save_chunk()
+                if chunk_size >= TARGET_BYTES_PER_CHUNK:
+                    save_chunk()
+            except Exception as e:
+                print(f"Failed to process {key}: {e}")
 
         if chunk_size > 0:
             save_chunk()

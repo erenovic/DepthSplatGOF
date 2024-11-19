@@ -35,7 +35,6 @@ with install_import_hook(
     from src.evaluation.metrics import compute_psnr, compute_ssim, compute_lpips
 
 
-
 def save_model_depth_and_normal(
     decoder: DecoderSplattingCUDA,
     visualization_dump: Dict, 
@@ -190,6 +189,8 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         )
 
         print(f" -- Near: {ctxt_cameras[0].znear.item()}, Far: {ctxt_cameras[0].zfar.item()}")
+        print(f" -- Image shape: {ctxt_cameras[0].image_height} x {ctxt_cameras[0].image_width}")
+        print(f" -- Scale min/max: {cfg.model.encoder.gaussian_adapter.gaussian_scale_min} / {cfg.model.encoder.gaussian_adapter.gaussian_scale_max}")
         
         scene = "_".join(ctxt_cameras[0].image_name.split("_")[:-1])
         scene_id_w_test_num = f"{scene}_{test_num}"
@@ -295,9 +296,11 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             "encoder_time": encoder_time,
             "mesh_time": mesh_time,
             "gpu_model": gpu_model,
-            "context": [camera.uid for camera in ctxt_cameras],
-            "target": [camera.uid for camera in tgt_cameras],
-            "mesh": [camera.uid for camera in mesh_cameras]
+            "context_indices": [camera.uid for camera in ctxt_cameras],
+            "target_indices": [camera.uid for camera in tgt_cameras],
+            "mesh_indices": [camera.uid for camera in mesh_cameras],
+            "near": ctxt_cameras[0].znear.item(),
+            "far": ctxt_cameras[0].zfar.item(),
         }
         with open(save_dir / "mesh_extraction_details.json", "w") as f:
             json.dump(results, f, indent=4)

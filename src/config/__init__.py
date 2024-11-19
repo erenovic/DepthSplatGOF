@@ -5,14 +5,14 @@ from typing import Literal, Optional, Type, TypeVar
 from dacite import Config, from_dict
 from omegaconf import DictConfig, OmegaConf
 
-from .dataset.data_module import DataLoaderCfg, DatasetCfg
-from .loss import LossCfgWrapper
-from .model.decoder import DecoderCfg
-from .model.encoder import EncoderCfg
-from .model.model_wrapper import OptimizerCfg, TestCfg, TrainCfg
+from src.dataset.data_module import DataLoaderCfg, DatasetCfg
+from src.loss import LossCfgWrapper
+from src.model.decoder import DecoderCfg
+from src.model.encoder import EncoderCfg
+from src.model.model_wrapper import OptimizerCfg, TestCfg, TrainCfg
 
-from src.gof_binding.finetuning_config import FinetuningCfg
-from src.gof_binding.mesh_config import MeshingCfg
+from src.config.finetuning_config import FinetuningCfg
+from src.config.mesh_config import MeshingCfg
 
 
 @dataclass

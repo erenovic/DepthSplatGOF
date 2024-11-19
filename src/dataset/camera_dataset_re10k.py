@@ -2,7 +2,6 @@ from dataclasses import dataclass
 from typing import Literal, Optional
 from pathlib import Path
 import torch
-from torch.utils.data import IterableDataset
 import torchvision.transforms as tf
 from jaxtyping import Float, UInt8
 from torch import Tensor
@@ -11,6 +10,7 @@ from io import BytesIO
 import json
 
 from .dataset import DatasetCfgCommon
+from .camera_dataset import CameraDataset
 from .dataset_re10k import DatasetRE10k
 from .types import Stage
 from .view_sampler import ViewSampler
@@ -43,12 +43,9 @@ class CameraDatasetRE10kCfg(DatasetCfgCommon):
     is_finetuning: bool = False
 
 
-class CameraDatasetRE10k(IterableDataset):
+class CameraDatasetRE10k(CameraDataset):
     cfg: CameraDatasetRE10kCfg
-    stage: Stage
-    view_sample: ViewSampler
 
-    to_tensor: tf.ToTensor
     chunks: list[Path]
     near: float = 0.1
     far: float = 1000.0
@@ -111,7 +108,7 @@ class CameraDatasetRE10k(IterableDataset):
                 if scene not in self.scene_ids:
                     continue
 
-                extrinsics, intrinsics = DatasetRE10k.convert_poses(sample["cameras"])
+                extrinsics, intrinsics = self.convert_poses(sample["cameras"])
 
                 assert len(extrinsics) !=0, f"`scene_id`: {scene} is invalid! Choose a valid Re10K scene ID."
 
@@ -133,6 +130,10 @@ class CameraDatasetRE10k(IterableDataset):
                                 context_indices.max().item()+1
                             )
                         ]
+
+                    context_indices = context_indices.tolist()
+                    target_indices = target_indices.tolist()
+
                     # reverse the context
                     # context_indices = torch.flip(context_indices, dims=[0])
                     # print(context_indices)
@@ -145,80 +146,29 @@ class CameraDatasetRE10k(IterableDataset):
                     print(f"Skipping {scene} because the field of view is too wide.")
                     continue
 
-                # Load the images.
-
-                images = [sample['images'][index] for index in task_indices]
-                images = self.convert_images(images).to(torch.device("cuda"))
-
-                intrinsics = intrinsics[task_indices].to(images.device)
-                extrinsics = extrinsics[task_indices].to(images.device)
-
-                raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
-
-                # Skip the example if the images don't have the right shape.
-                if self.cfg.highres:
-                    expected_shape = (3, 720, 1280)
-                else:
-                    expected_shape = (3, 360, 640)
-
-                image_invalid = images.shape[1:] != expected_shape
-                if self.cfg.skip_bad_shape and image_invalid:
-                    print(
-                        f"Skipped bad example {scene}. Context shape was "
-                        f"{images.shape[1:]} but expected {expected_shape}."
-                    )
-                    continue
-
-                images, intrinsics, depths, masks = rescale_and_crop(
-                    images, 
-                    intrinsics, 
+                yield self.cam_iterator(
+                    intrinsics,
+                    extrinsics,
+                    context_indices,
+                    target_indices,
+                    task_indices,
+                    sample["images"],
+                    self.near,
+                    self.far,
                     tuple(self.cfg.image_shape),
-                    depths=None,
-                    masks=None
+                    scene,
+                    test_num="00",
                 )
 
-                ctxt_cameras = []
-                tgt_cameras = []
-                task_cameras = []
+    @classmethod
+    def convert_poses(cls, poses) -> tuple[Float[Tensor, "batch 4 4"], Float[Tensor, "batch 3 3"]]:
+        return DatasetRE10k.convert_poses(poses)
 
-                near = torch.Tensor([self.near]).to(images.device)
-                far = torch.Tensor([self.far]).to(images.device)
-
-                for order, camera_index in enumerate(task_indices):
-                    
-                    cam = Camera(
-                        colmap_id=f"{camera_index:04d}",
-                        image_name=f"{scene}_{camera_index:04d}",
-                        uid=camera_index,
-                        near=near, far=far,
-                        data_device=images.device,
-                        image=images[order],
-                        raw_image_shape=raw_image_shapes[order],
-                        extrinsics=extrinsics[order],
-                        intrinsics=intrinsics[order],
-                        gt_alpha_mask=masks[order] if masks is not None else None
-                    ).to(images.device)
-
-                    if camera_index in context_indices:
-                        ctxt_cameras.append(cam)
-                    if camera_index in target_indices:
-                        tgt_cameras.append(cam)
-                    
-                    task_cameras.append(cam)
-
-                # mesh_cameras = get_mesh_cameras(ctxt_cameras[0], ctxt_cameras[-1])
-                test_num = "00"
-                yield ctxt_cameras, tgt_cameras, task_cameras, test_num
-
+    @classmethod
     def convert_images(
-        self,
-        images: list[UInt8[Tensor, "..."]],
+        cls, images: list[UInt8[Tensor, "..."]],
     ) -> Float[Tensor, "batch 3 height width"]:
-        torch_images = []
-        for image in images:
-            image = Image.open(BytesIO(image.numpy().tobytes()))
-            torch_images.append(self.to_tensor(image))
-        return torch.stack(torch_images)
+        return DatasetRE10k.convert_images(images)
 
     @property
     def data_stage(self) -> Stage:

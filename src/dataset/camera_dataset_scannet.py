@@ -1,12 +1,11 @@
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Callable
 from pathlib import Path
 import re
 import math
 import torch
 import cv2
 import numpy as np
-from torch.utils.data import IterableDataset
 import torchvision.transforms as tf
 from einops import repeat
 from jaxtyping import Float
@@ -20,6 +19,7 @@ from .shims.crop_shim import rescale_and_crop, crop_sides
 
 from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan
+from src.dataset.camera_dataset import CameraDataset
 
 
 @dataclass
@@ -47,12 +47,9 @@ class CameraDatasetScannetCfg(DatasetCfgCommon):
     is_finetuning: bool = False
 
 
-class CameraDatasetScannet(IterableDataset):
+class CameraDatasetScannet(CameraDataset):
     cfg: CameraDatasetScannetCfg
-    stage: Stage
-    view_sample: ViewSampler
-
-    to_tensor: tf.ToTensor
+    
     scenes: list[Path]
     near: float = 0.1
     far: float = 1000.0
@@ -179,57 +176,19 @@ class CameraDatasetScannet(IterableDataset):
                         # Skip because the example doesn't have enough frames.
                         continue
 
-                # Load the images.
-                all_indices = list(set(task_indices + context_indices + target_indices))
-                images = [image_paths[index] for index in all_indices]
-                images = self.convert_images(images).to(torch.device("cuda"))
-
-                # Crop 10 pixels from sides of Scannet images because it has black borders
-                images = crop_sides(images, 10)
-
-                raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
-
-                intrinsics = intrinsics[all_indices].to(images.device)
-                extrinsics = extrinsics[all_indices].to(images.device)
-
-                images, intrinsics, depths, masks = rescale_and_crop(
-                    images, 
-                    intrinsics, 
+                yield self.cam_iterator(
+                    intrinsics,
+                    extrinsics,
+                    context_indices,
+                    target_indices,
+                    task_indices,
+                    image_paths,
+                    self.near,
+                    self.far,
                     tuple(self.cfg.image_shape),
-                    depths=None,
-                    masks=None
+                    scene_id,
+                    test_num
                 )
-
-                ctxt_cameras = []
-                tgt_cameras = []
-                task_cameras = []
-
-                near = torch.Tensor([self.near]).to(images.device)
-                far = torch.Tensor([self.far]).to(images.device)
-
-                for order, camera_index in enumerate(all_indices):
-                    
-                    cam = Camera(
-                        colmap_id=f"{camera_index:04d}",
-                        image_name=f"{scene_id}_{camera_index:04d}",
-                        uid=camera_index,
-                        near=near, far=far,
-                        data_device=images.device,
-                        image=images[order],
-                        raw_image_shape=raw_image_shapes[order],
-                        extrinsics=extrinsics[order],
-                        intrinsics=intrinsics[order],
-                        gt_alpha_mask=masks[order] if masks is not None else None
-                    ).to(images.device)
-
-                    if camera_index in context_indices:
-                        ctxt_cameras.append(cam)
-                    if camera_index in target_indices:
-                        tgt_cameras.append(cam)
-                    
-                    task_cameras.append(cam)
-
-                yield ctxt_cameras, tgt_cameras, task_cameras, test_num
 
     @classmethod
     def convert_poses(
@@ -279,14 +238,15 @@ class CameraDatasetScannet(IterableDataset):
             poses.type(torch.float32)       # This is actually c2w matrix
         )
     
+    @classmethod
     def convert_images(
-        self,
+        cls,
         image_paths: list[Path],
     ) -> Float[Tensor, "batch 3 height width"] | Float[Tensor, "batch 1 height width"]:
         torch_images = []
         for image_path in image_paths:
             image = cv2.imread(str(image_path), -1)
-            torch_images.append(self.to_tensor(image))
+            torch_images.append(cls.to_tensor(image))
 
         img_batch = torch.stack(torch_images)
 
@@ -309,67 +269,3 @@ class CameraDatasetScannet(IterableDataset):
         if not match:
             return math.inf
         return int(match.groups()[0])
-    
-    def get_scene_cameras(self, scene: str, view_ids: list[int]):
-
-        scene_path_candidates = [path for path in self.scenes if scene in path.name]
-
-        assert len(scene_path_candidates) == 1, f"Scene {scene} not found in dataset"
-        scene_path = scene_path_candidates[0]
-
-        # depth_paths = self.get_data_paths("depth", sample)
-        image_paths = self.get_data_paths("color", scene_path)
-
-        sample_image = self.convert_images(image_paths[:1])[0]
-
-        intrinsics, _, extrinsics = self.convert_poses(
-            scene_path, 
-            tuple(sample_image.shape[-2:]), 
-            tuple(sample_image.shape[-2:])
-        )
-
-        # Load the images.
-        # all_indices = view_ids
-        all_indices = [idx for idx in range(len(extrinsics))]
-        
-        images = [image_paths[index] for index in all_indices]
-        images = self.convert_images(images).to(torch.device("cuda"))
-
-        # Crop 10 pixels from sides of Scannet images because it has black borders
-        images = crop_sides(images, 10)
-        
-        raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
-
-        intrinsics = intrinsics[all_indices].to(images.device)
-        extrinsics = extrinsics[all_indices].to(images.device)
-
-        images, intrinsics, depths, masks = rescale_and_crop(
-            images, 
-            intrinsics, 
-            tuple(self.cfg.image_shape),
-            depths=None,
-            masks=None
-        )
-
-        cameras = []
-
-        near = torch.Tensor([self.near]).to(images.device)
-        far = torch.Tensor([self.far]).to(images.device)
-
-        for order, camera_index in enumerate(all_indices):
-            cam = Camera(
-                colmap_id=f"{camera_index:04d}",
-                image_name=f"{scene}_{camera_index:04d}",
-                uid=camera_index,
-                near=near, far=far,
-                data_device=images.device,
-                image=images[order],
-                raw_image_shape=raw_image_shapes[order],
-                extrinsics=extrinsics[order],
-                intrinsics=intrinsics[order],
-                gt_alpha_mask=masks[order] if masks is not None else None
-            ).to(images.device)
-
-            cameras.append(cam)
-
-        return cameras

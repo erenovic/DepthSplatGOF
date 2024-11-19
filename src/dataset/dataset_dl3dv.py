@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from io import BytesIO
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Literal, Optional, Callable
 
 import torch
 import torchvision.transforms as tf
@@ -56,7 +56,7 @@ class DatasetDL3DV(IterableDataset):
     stage: Stage
     view_sampler: ViewSampler
 
-    to_tensor: tf.ToTensor
+    to_tensor: Callable = tf.ToTensor()
     chunks: list[Path]
     near: float = 0.1
     far: float = 1000.0
@@ -72,7 +72,7 @@ class DatasetDL3DV(IterableDataset):
         self.cfg = cfg
         self.stage = stage
         self.view_sampler = view_sampler
-        self.to_tensor = tf.ToTensor()
+
         if cfg.near != -1:
             self.near = cfg.near
         if cfg.far != -1:
@@ -325,14 +325,15 @@ class DatasetDL3DV(IterableDataset):
         w2c[:, :3] = rearrange(poses[:, 6:], "b (h w) -> b h w", h=3, w=4)
         return w2c.inverse(), intrinsics
 
+    @classmethod
     def convert_images(
-        self,
+        cls,
         images: list[UInt8[Tensor, "..."]],
     ) -> Float[Tensor, "batch 3 height width"]:
         torch_images = []
         for image in images:
             image = Image.open(BytesIO(image.numpy().tobytes()))
-            torch_images.append(self.to_tensor(image))
+            torch_images.append(cls.to_tensor(image))
         return torch.stack(torch_images)
 
     def get_bound(

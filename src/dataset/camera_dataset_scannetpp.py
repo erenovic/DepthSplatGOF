@@ -1,6 +1,6 @@
 import json
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Callable
 from pathlib import Path
 import re
 import math
@@ -50,10 +50,7 @@ class CameraDatasetScannetPPCfg(DatasetCfgCommon):
 
 class CameraDatasetScannetPP(IterableDataset):
     cfg: CameraDatasetScannetPPCfg
-    stage: Stage
-    view_sample: ViewSampler
 
-    to_tensor: tf.ToTensor
     scenes: list[Path]
     near: float = 0.1
     far: float = 1000.0
@@ -183,63 +180,82 @@ class CameraDatasetScannetPP(IterableDataset):
                     # Skip because the example doesn't have enough frames.
                     continue
 
-            # Load the images.
-            all_indices = list(set(task_indices + context_indices + target_indices))
-            images = [image_paths[index] for index in all_indices]
-            images = self.convert_images(images).to(torch.device("cuda"))
-
-            raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
-
-            # ## https://github.com/zju3dv/NeuralRecon/blob/master/datasets/scannet.py
-            # context_depths = [depth_paths[index] for index in context_indices]
-            # context_depths = self.convert_images(context_depths).squeeze(1) / 1000.
-            # context_depths[context_depths > 3.0] = 0.
-            # target_depths = [depth_paths[index] for index in target_indices]
-            # target_depths = self.convert_images(target_depths).squeeze(1) / 1000.
-            # target_depths[target_depths > 3.0] = 0.
-
-            intrinsics = intrinsics[all_indices].to(images.device)
-            extrinsics = extrinsics[all_indices].to(images.device)
-
-            images, intrinsics, depths, masks = rescale_and_crop(
-                images, 
-                intrinsics, 
+            self.cam_iterator(
+                intrinsics,
+                extrinsics,
+                context_indices, 
+                target_indices, 
+                task_indices,
+                image_paths,
+                self.near,
+                self.far,
                 tuple(self.cfg.image_shape),
-                depths=None,
-                masks=None
+                scene,
+                self.to_tensor
             )
 
-            ctxt_cameras = []
-            tgt_cameras = []
-            task_cameras = []
+    def cam_iterator(
+        cls,
+        intrinsics: Tensor,
+        extrinsics: Tensor,
+        context_indices: list, 
+        target_indices: list, 
+        task_indices: list,
+        image_paths: list[Path],
+        near: float,
+        far: float,
+        image_shape: tuple[int, int],
+        scene: str,
+        to_tensor_func: Callable = tf.ToTensor(),
+    ):
+        # Load the images.
+        all_indices = list(set(task_indices + context_indices + target_indices))
+        images = [image_paths[index] for index in all_indices]
+        images = cls.convert_images(images, to_tensor_func).to(torch.device("cuda"))
 
-            near = torch.Tensor([self.near]).to(images.device)
-            far = torch.Tensor([self.far]).to(images.device)
+        raw_image_shapes = [(image.shape[-2], image.shape[-1]) for image in images]
 
-            for order, camera_index in enumerate(all_indices):
-                
-                cam = Camera(
-                    colmap_id=f"{camera_index:04d}",
-                    image_name=f"{scene}_{camera_index:04d}",
-                    uid=camera_index,
-                    near=near, far=far,
-                    data_device=images.device,
-                    image=images[order],
-                    raw_image_shape=raw_image_shapes[order],
-                    extrinsics=extrinsics[order],
-                    intrinsics=intrinsics[order],
-                    gt_alpha_mask=masks[order] if masks is not None else None,
-                ).to(images.device)
+        intrinsics = intrinsics[all_indices].to(images.device)
+        extrinsics = extrinsics[all_indices].to(images.device)
 
-                if camera_index in context_indices:
-                    ctxt_cameras.append(cam)
-                if camera_index in target_indices:
-                    tgt_cameras.append(cam)
-                
-                task_cameras.append(cam)
+        images, intrinsics, depths, masks = rescale_and_crop(
+            images, 
+            intrinsics, 
+            tuple(image_shape),
+            depths=None,
+            masks=None
+        )
 
-            test_num = "00"
-            yield ctxt_cameras, tgt_cameras, task_cameras, test_num
+        ctxt_cameras = []
+        tgt_cameras = []
+        task_cameras = []
+
+        near = torch.Tensor([near]).to(images.device)
+        far = torch.Tensor([far]).to(images.device)
+
+        for order, camera_index in enumerate(all_indices):
+            cam = Camera(
+                colmap_id=f"{camera_index:04d}",
+                image_name=f"{scene}_{camera_index:04d}",
+                uid=camera_index,
+                near=near, far=far,
+                data_device=images.device,
+                image=images[order],
+                raw_image_shape=raw_image_shapes[order],
+                extrinsics=extrinsics[order],
+                intrinsics=intrinsics[order],
+                gt_alpha_mask=masks[order] if masks is not None else None,
+            ).to(images.device)
+
+            if camera_index in context_indices:
+                ctxt_cameras.append(cam)
+            if camera_index in target_indices:
+                tgt_cameras.append(cam)
+            
+            task_cameras.append(cam)
+
+        test_num = "00"
+        yield ctxt_cameras, tgt_cameras, task_cameras, test_num
 
     @classmethod
     def convert_poses(
@@ -309,14 +325,16 @@ class CameraDatasetScannetPP(IterableDataset):
             poses.type(torch.float32)       # This is actually c2w matrix
         )
     
+    @classmethod
     def convert_images(
-        self,
+        cls,
         image_paths: list[Path],
+        to_tensor_func: Callable
     ) -> Float[Tensor, "batch 3 height width"] | Float[Tensor, "batch 1 height width"]:
         torch_images = []
         for image_path in image_paths:
             image = cv2.imread(str(image_path), -1)
-            torch_images.append(self.to_tensor(image))
+            torch_images.append(to_tensor_func(image))
 
         img_batch = torch.stack(torch_images)
 

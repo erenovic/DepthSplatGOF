@@ -1,4 +1,10 @@
+defaults:
+  - dataset: re10k
 
-use_model: false
-ply_dir: "outputs/2024-11-12/14-46-23/scannet_mesh/nctxt4/iter_190000/scene0707_00/full_scene"
+ply_dir: null
 sh_degree: 4
+
+dataset:
+  overfit_to_scene: null
+  scene_ids: null
+  is_finetuning: false

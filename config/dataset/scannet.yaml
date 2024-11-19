@@ -1,7 +1,7 @@
 defaults:
   - view_sampler: bounded
 
-name: scannet
+name: camera_scannet
 roots: [datasets/scannet]
 make_baseline_1: true
 augment: true

@@ -3,8 +3,7 @@ from pathlib import Path
 import torch
 from torch.utils.data import IterableDataset
 from torch import Tensor
-from typing import Callable, TYPE_CHECKING
-from jaxtyping import UInt8
+from typing import Callable
 from torchvision import transforms as tf
 from abc import ABC, abstractmethod
 

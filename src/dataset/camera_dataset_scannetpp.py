@@ -6,7 +6,6 @@ import re
 import math
 import torch
 import cv2
-import numpy as np
 from torch.utils.data import IterableDataset
 import torchvision.transforms as tf
 from einops import repeat

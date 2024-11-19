@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Literal, Callable
+from typing import Literal
 from pathlib import Path
 import re
 import math
@@ -15,11 +15,11 @@ from .dataset import DatasetCfgCommon
 from .types import Stage
 from .view_sampler import ViewSampler
 from .camera import Camera
-from .shims.crop_shim import rescale_and_crop, crop_sides
 
 from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan
 from src.dataset.camera_dataset import CameraDataset
+from src.dataset.shims.crop_shim import crop_sides
 
 
 @dataclass
@@ -254,7 +254,8 @@ class CameraDatasetScannet(CameraDataset):
         if img_batch.dim() == 3:
             img_batch = img_batch.unsqueeze(1)
         
-        return img_batch.type(torch.float32)
+        img_batch = img_batch.type(torch.float32)
+        return crop_sides(img_batch, 10)
     
     @classmethod
     def get_data_paths(cls, data_type: Literal['color', 'depth'], scan_dir: Path):

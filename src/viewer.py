@@ -1,13 +1,10 @@
 import torch
-from colorama import Fore
 import hydra
 from omegaconf import DictConfig
 from jaxtyping import install_import_hook
 
-from pathlib import Path
-from os import makedirs
 import warnings
-import threading
+import json
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -17,6 +14,9 @@ with install_import_hook(
     from src.config import load_typed_viewer_config
     from src.global_cfg import set_cfg
     from src.viser_viewer.gui import ViewerGui
+    from src.logging import cyan
+    from src.dataset import get_dataset
+    from src.dataset.camera_dataset import CameraDataset
 
 
 @torch.no_grad()
@@ -41,12 +41,26 @@ def view_scene(cfg_dict: DictConfig):
     assert len(meshes_cand) == 1, "Please provide a single mesh ply file."
     mesh_ply = meshes_cand[0]
 
-    cameras_dir = cfg.ply_dir / "context_views"
+    mesh_extraction_details_path = cfg.ply_dir / "mesh_extraction_details.json"
+
+    with open(mesh_extraction_details_path, "r") as f:
+        extraction_details = json.load(f)
+
+    context_view_ids = extraction_details["context_indices"]
+    scene_id = extraction_details["scene_id"]
+    scene_id = "_".join(scene_id.split("_")[:-1])
+    test_num = scene_id.split("_")[-1]
+
+    print(cyan(f"Context view ids: {context_view_ids}"))
+
+    dataset: CameraDataset = get_dataset(cfg.dataset, "test", step_tracker=None)
+
+    ctxt_cameras, _, _, _ = dataset.get_cameras_from_indices(scene_id, test_num, context_view_ids)
 
     viser_viewer = ViewerGui(
         gaussians_ply, 
         mesh_ply, 
-        cameras_dir,
+        cameras=ctxt_cameras,
         max_sh_degree=cfg.sh_degree,
         device=torch.device("cuda"),
     )

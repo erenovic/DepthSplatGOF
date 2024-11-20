@@ -13,6 +13,7 @@ from src.model.model_wrapper import OptimizerCfg, TestCfg, TrainCfg
 
 from src.config.finetuning_config import FinetuningCfg
 from src.config.mesh_config import MeshingCfg
+from src.config.viewer_config import ViewerCfg
 
 
 @dataclass
@@ -42,13 +43,6 @@ class TrainerCfg:
     gradient_clip_val: int | float | None
     num_sanity_val_steps: int
     num_nodes: int
-
-
-@dataclass
-class ViewerCfg:
-    use_model: bool
-    ply_dir: Optional[Path]
-    sh_degree: int
 
 
 @dataclass

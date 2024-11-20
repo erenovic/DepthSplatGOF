@@ -270,3 +270,35 @@ class CameraDatasetScannet(CameraDataset):
         if not match:
             return math.inf
         return int(match.groups()[0])
+    
+    def get_cameras_from_indices(self, chosen_scene: str, test_num: str, cam_indices: list[int]):
+        # Load the scene.
+        for scene_path in self.scenes:
+            if scene_path.name == chosen_scene:
+                break
+
+        # depth_paths = self.get_data_paths("depth", sample)
+        image_paths = self.get_data_paths("color", scene_path)
+
+        sample_image = self.convert_images(image_paths[:1])[0]
+
+        intrinsics, _, extrinsics = self.convert_poses(
+            scene_path, 
+            tuple(sample_image.shape[-2:]), 
+            tuple(sample_image.shape[-2:])
+        )
+
+        return self.cam_iterator(
+            intrinsics,
+            extrinsics,
+            cam_indices,
+            cam_indices,
+            cam_indices,
+            image_paths,
+            self.near,
+            self.far,
+            tuple(self.cfg.image_shape),
+            chosen_scene,
+            test_num
+        )
+

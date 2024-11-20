@@ -95,3 +95,11 @@ class CameraDataset(IterableDataset, ABC):
         depth_shape: tuple[int, int]
     ):
         pass
+
+    @abstractmethod
+    def get_cameras_from_indices(
+        self, 
+        chosen_scene: str, 
+        cam_indices: list[int]
+    ) -> tuple[list[Camera], list[Camera], list[Camera], str]:
+        pass

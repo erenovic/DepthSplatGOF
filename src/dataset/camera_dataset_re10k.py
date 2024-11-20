@@ -196,3 +196,41 @@ class CameraDatasetRE10k(CameraDataset):
                 # Merge the root's index into the main index.
                 merged_index = {**merged_index, **index}
         return merged_index
+    
+    def get_cameras_from_indices(self, chosen_scene: str, test_num: str, cam_indices: list[int]):
+
+        chunk_path = self.index[chosen_scene]
+
+        # Load the chunk.
+        chunk = torch.load(chunk_path)
+
+        for sample in chunk:
+            scene = sample["key"]
+
+            if scene != chosen_scene:
+                continue
+
+            extrinsics, intrinsics = self.convert_poses(sample["cameras"])
+
+            # Skip the example if the field of view is too wide.
+            if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
+                print(f"Skipping {scene} because the field of view is too wide.")
+                continue
+
+            context_indices = cam_indices
+            target_indices = cam_indices
+            task_indices = cam_indices
+
+            return self.cam_iterator(
+                intrinsics,
+                extrinsics,
+                context_indices,
+                target_indices,
+                task_indices,
+                sample["images"],
+                self.near,
+                self.far,
+                tuple(self.cfg.image_shape),
+                scene,
+                test_num=test_num,
+            )

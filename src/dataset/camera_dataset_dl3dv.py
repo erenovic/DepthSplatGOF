@@ -2,12 +2,10 @@ from dataclasses import dataclass
 from typing import Literal, Optional
 from pathlib import Path
 import torch
-from torch.utils.data import IterableDataset
 import torchvision.transforms as tf
 from jaxtyping import Float, UInt8
 from torch import Tensor
-from PIL import Image
-from io import BytesIO
+import json
 
 from .dataset import DatasetCfgCommon
 from .camera_dataset import CameraDataset
@@ -15,7 +13,6 @@ from .dataset_dl3dv import DatasetDL3DV
 from .types import Stage
 from .view_sampler import ViewSampler
 from .camera import Camera
-from .shims.crop_shim import rescale_and_crop
 from ..geometry.projection import get_fov
 from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan
@@ -187,7 +184,7 @@ class CameraDatasetDL3DV(CameraDataset):
                     self.far,
                     tuple(self.cfg.image_shape),
                     scene,
-                    sample["url"],
+                    test_num="00",
                 )
 
     @classmethod
@@ -207,3 +204,60 @@ class CameraDatasetDL3DV(CameraDataset):
         if self.stage == "val":
             return "test"
         return self.stage
+    
+    @property
+    def index(self):
+        merged_index = {}
+        data_stages = [self.data_stage]
+
+        for data_stage in data_stages:
+            for i, root in enumerate(self.cfg.roots):
+                # Load the root's index.
+                with (root / data_stage / "index.json").open("r") as f:
+                    index = json.load(f)
+                index = {k: Path(root / data_stage / v) for k, v in index.items()}
+
+                # The constituent datasets should have unique keys.
+                assert not (set(merged_index.keys()) & set(index.keys()))
+
+                # Merge the root's index into the main index.
+                merged_index = {**merged_index, **index}
+        return merged_index
+    
+    def get_cameras_from_indices(self, chosen_scene: str, test_num: str, cam_indices: list[int]):
+
+        chunk_path = self.index[chosen_scene]
+
+        # Load the chunk.
+        chunk = torch.load(chunk_path)
+
+        for sample in chunk:
+            scene = sample["key"]
+
+            if scene != chosen_scene:
+                continue
+
+            extrinsics, intrinsics = self.convert_poses(sample["cameras"])
+
+            # Skip the example if the field of view is too wide.
+            if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
+                print(f"Skipping {scene} because the field of view is too wide.")
+                continue
+
+            context_indices = cam_indices
+            target_indices = cam_indices
+            task_indices = cam_indices
+
+            return self.cam_iterator(
+                intrinsics,
+                extrinsics,
+                context_indices,
+                target_indices,
+                task_indices,
+                sample["images"],
+                self.near,
+                self.far,
+                tuple(self.cfg.image_shape),
+                scene,
+                test_num=test_num,
+            )

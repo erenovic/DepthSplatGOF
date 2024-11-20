@@ -2,7 +2,6 @@
 
 ###################################################################################
 # CHANGE: Default values
-N_CTXT_VIEWS=2
 MODEL_DIR="./outputs/2024-11-12/14-46-23"
 ITER=190000
 
@@ -43,9 +42,13 @@ export CUDA_LAUNCH_BLOCKING=1
 export TYPE_CHECKING=1
 
 # KEEP FIXED! Index for evaluation
-INDEX_PATHS["2"]="assets/evaluation_index_scannet_nctxt2.json"
-INDEX_PATHS["4"]="assets/evaluation_index_scannet_nctxt4.json"
-INDEX_PATHS["6"]="assets/evaluation_index_scannet_nctxt6.json"
+EVAL_INDEX_PATHS["2"]="assets/scannet_indices/eval/nctxt2.json"
+EVAL_INDEX_PATHS["4"]="assets/scannet_indices/eval/nctxt4.json"
+EVAL_INDEX_PATHS["6"]="assets/scannet_indices/eval/nctxt6.json"
+
+MESH_INDEX_PATHS["2"]="assets/scannet_indices/mesh/nctxt2.json"
+MESH_INDEX_PATHS["4"]="assets/scannet_indices/mesh/nctxt4.json"
+MESH_INDEX_PATHS["6"]="assets/scannet_indices/mesh/nctxt6.json"
 
 # Dataset directory for evaluation
 export DATASET_DIR=datasets/scannet/scans_test
@@ -57,11 +60,13 @@ export CHECKPOINT_DIR=$MODEL_DIR/checkpoints
 export CHECKPOINT_PATH=$(find "$CHECKPOINT_DIR" -name "*step_$ITER.ckpt" -print -quit)
 
 # KEEP FIXED! Output directory for evaluation
-export OUTPUT_DIR=$MODEL_DIR/scannet_mesh/nctxt$N_CTXT_VIEWS
-# OUTPUT_DIR=output/multiview_model/
-export SCENE_PARENT_DIR=$OUTPUT_DIR/iter_$ITER/
+BASE_DIR=$MODEL_DIR/scannet_results
+export MESH_DIR=$BASE_DIR/mesh/nctxt$N_CTXT_VIEWS
+export MESH_SCENE_PARENT_DIR=$MESH_DIR/iter_$ITER/
 
-export TEST_DIR=$MODEL_DIR/scannet_test/nctxt$N_CTXT_VIEWS
+export TEST_DIR=$BASE_DIR/test/nctxt$N_CTXT_VIEWS
+export TEST_SCENE_PARENT_DIR=$TEST_DIR/iter_$ITER/
 
 # KEEP FIXED! Index path for evaluation
-export INDEX_PATH=${INDEX_PATHS[$N_CTXT_VIEWS]}
+export EVAL_INDEX_PATH=${EVAL_INDEX_PATHS[$N_CTXT_VIEWS]}
+export MESH_INDEX_PATH=${MESH_INDEX_PATHS[$N_CTXT_VIEWS]}

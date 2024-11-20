@@ -23,24 +23,20 @@ echo "----> STARTING EVALUATION"
 #################################################################
 #################################################################
 
+echo "SCENE_PARENT_DIR= $MESH_SCENE_PARENT_DIR"
+echo "MESH_INDEX_PATH = $MESH_INDEX_PATH"
 echo "N_CTXT_VIEWS    = $N_CTXT_VIEWS"
 echo "CHECKPOINT_PATH = $CHECKPOINT_PATH"
 echo "ITER            = $ITER"
-echo "INDEX_PATH      = $INDEX_PATH"
-echo "OUTPUT_DIR      = $OUTPUT_DIR"
-echo "SCENE_PARENT_DIR= $SCENE_PARENT_DIR"
 
-python -m src.evaluate_mesh2 +experiment=dtu \
-    meshing.mesh_evaluation_cfg.scene_parent_dir=$SCENE_PARENT_DIR \
+# If eval index is empty string, then give error
+if [ -z "$MESH_INDEX_PATH" ]; then
+    echo "----> MESH_INDEX_PATH is empty. Please provide a valid path."
+    exit 1
+fi
+
+python -m src.evaluate_mesh +experiment=dtu \
     dataset.name=camera_dtu \
-    dataset.roots=[datasets/mvs_training/dtu_chunks/test] \
+    dataset.roots=[datasets/mvs_training/dtu_chunks] \
     dataset.scene_ids=[] \
-    dataset.image_shape=[256,256] \
-    dataset/view_sampler=evaluation \
-    dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
-    dataset.view_sampler.index_path=$INDEX_PATH \
-    meshing.model_path=$CHECKPOINT_PATH
-    # --dataset scannet \
-    # --dataset_dir $DATASET_DIR \
-    # --index_path $INDEX_PATH \
-    # --thresh 0.01
+    meshing.mesh_evaluation_cfg.scene_parent_dir=$MESH_SCENE_PARENT_DIR

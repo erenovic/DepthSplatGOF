@@ -25,11 +25,11 @@ echo "----> STARTING TESTING"
 #################################################################
 #################################################################
 
-echo "N_CTXT_VIEWS    = $N_CTXT_VIEWS"
-echo "CHECKPOINT_PATH = $CHECKPOINT_PATH"
-echo "ITER            = $ITER"
-echo "INDEX_PATH      = $INDEX_PATH"
-echo "OUTPUT_DIR      = $OUTPUT_DIR"
+echo "N_CTXT_VIEWS          = $N_CTXT_VIEWS"
+echo "INDEX_PATH            = $EVAL_INDEX_PATH"
+echo "CHECKPOINT_PATH       = $CHECKPOINT_PATH"
+echo "ITER                  = $ITER"
+echo "TEST_SCENE_PARENT_DIR = $TEST_SCENE_PARENT_DIR"
 
 # evaluate on re10k
 CUDA_VISIBLE_DEVICES=0 python -m src.main +experiment=dl3dv \
@@ -37,12 +37,10 @@ CUDA_VISIBLE_DEVICES=0 python -m src.main +experiment=dl3dv \
     mode=test \
     dataset.test_chunk_interval=1 \
     dataset/view_sampler=evaluation \
-    dataset.near=1. \
-    dataset.far=200. \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
-    dataset.view_sampler.index_path=$INDEX_PATH \
-    model.encoder.upsample_factor=4 \
-    model.encoder.lowest_feature_resolution=4 \
+    dataset.view_sampler.index_path=$EVAL_INDEX_PATH \
+    model.encoder.upsample_factor=8 \
+    model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
     checkpointing.pretrained_model=$CHECKPOINT_PATH \
@@ -50,4 +48,4 @@ CUDA_VISIBLE_DEVICES=0 python -m src.main +experiment=dl3dv \
     test.save_image=true \
     test.save_depth=true \
     test.save_gt_image=false \
-    output_dir=$TEST_DIR
+    output_dir=$TEST_SCENE_PARENT_DIR

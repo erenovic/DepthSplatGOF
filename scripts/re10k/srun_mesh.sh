@@ -28,23 +28,24 @@ echo "----> STARTING MESHING"
 echo "N_CTXT_VIEWS    = $N_CTXT_VIEWS"
 echo "CHECKPOINT_PATH = $CHECKPOINT_PATH"
 echo "ITER            = $ITER"
-echo "INDEX_PATH      = $INDEX_PATH"
-echo "OUTPUT_DIR      = $OUTPUT_DIR"
+echo "INDEX_PATH      = $MESH_INDEX_PATH"
+echo "MESH_DIR        = $MESH_DIR"
 
 
 # evaluate on re10k
 CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=re10k \
-    wandb.mode=disabled \
-    mode=test \
     dataset.name=camera_re10k \
     dataset.scene_ids=[] \
+    dataset.test_chunk_interval=1 \
     dataset.image_shape=[256,256] \
     dataset/view_sampler=evaluation \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
-    dataset.view_sampler.index_path=$INDEX_PATH \
+    dataset.view_sampler.index_path=$MESH_INDEX_PATH \
     model.encoder.upsample_factor=8 \
     model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
     meshing.model_path=$CHECKPOINT_PATH \
-    output_dir=$OUTPUT_DIR
+    meshing.export_gaussians=true \
+    meshing.extract_all_meshes=true \
+    output_dir=$MESH_DIR

@@ -1,34 +1,15 @@
 import time
-import os, sys
-import json
 import trimesh
 import viser
 from pathlib import Path
-import viser.transforms as tf
-import torchvision.transforms as tvf
 import numpy as np
-from PIL import Image
-import open3d as o3d
-import cv2
-import random
-from tqdm import tqdm
 from typing import List
-import imageio.v3 as iio
 from pathlib import Path
 import torch
-from dataclasses import dataclass
 
-from src.dataset.colmap_utils.colmap_loader import (
-    read_intrinsics_binary, 
-    read_extrinsics_binary, 
-    read_points3D_binary,
-    getView2World,
-    qvec2rotmat,
-    rotmat2qvec,
-)
-
+from src.dataset.colmap_utils.colmap_loader import rotmat2qvec
 from src.model.types import Gaussians
-from src.dataset.camera import Camera, load_cameras
+from src.dataset.camera import Camera
 from src.viser_viewer.client import ClientThread, ViewerOutput
 from viser import ClientHandle
 
@@ -38,7 +19,7 @@ class ViewerGui:
         self, 
         gaussians_path: Path,
         mesh_path: Path | None, 
-        cameras_dir: Path,
+        cameras: list[Camera],
         max_sh_degree: int,
         device: torch.device
     ):
@@ -63,7 +44,7 @@ class ViewerGui:
             print("No mesh provided, creating empty mesh")
             self._mesh = trimesh.Trimesh(vertices=np.zeros((1, 3)), faces=np.zeros((1, 3)))
 
-        self.cameras: list[Camera] = load_cameras(cameras_dir, device=device)
+        self.cameras: list[Camera] = cameras
 
         self.frames: List[viser.FrameHandle] = []
 

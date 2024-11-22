@@ -107,7 +107,7 @@ def gen_rays_from_single_image(
 
 
 
-def load_K_Rt_from_P(filename: Path, P: np.ndarray | None = None):
+def load_K_Rt_from_P(filename: Path | None, P: np.ndarray | None = None):
     if P is None:
         lines = open(filename).read().splitlines()
         if len(lines) == 4:

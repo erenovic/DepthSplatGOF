@@ -22,7 +22,21 @@ class DTUMeshEvaluator(MeshEvaluator):
     def __init__(self, cfg, estimation_path: Path):
         super().__init__(cfg, estimation_path)
 
-        self.estimated_mesh = trimesh.load(str(estimation_path))
+        estimated_mesh: o3d.geometry.TriangleMesh = o3d.io.read_triangle_mesh(
+            str(estimation_path)
+        )
+        num_faces = np.asarray(estimated_mesh.triangles).shape[0]
+        tgt_number_of_triangles = int(num_faces * 0.1)
+        print(cyan(f"Reducing number of faces from {num_faces} to {tgt_number_of_triangles}"))
+
+        reduced_mesh = estimated_mesh.simplify_quadric_decimation(
+            target_number_of_triangles=tgt_number_of_triangles
+        )
+        # Save reduced_mesh to temp and load back as trimesh
+        tmp_save_path = "/tmp/reduced_mesh.ply"
+        o3d.io.write_triangle_mesh(tmp_save_path, reduced_mesh)
+        self.estimated_mesh: trimesh.Trimesh = trimesh.load(tmp_save_path)
+        print(f"New number of faces: {self.estimated_mesh.faces.shape[0]}")
 
         # Scale the estimated mesh using CameraDatasetDTU.rescale_vertices
         self.estimated_mesh.vertices = CameraDatasetDTU.rescale_vertices(
@@ -109,7 +123,7 @@ class DTUMeshEvaluator(MeshEvaluator):
                 continue
 
             extrinsics, intrinsics = CameraDatasetDTU.convert_poses(sample["cameras"])
-            extrinsics = CameraDatasetDTU.rescale_extrinsics(extrinsics)
+            extrinsics, intrinsics = CameraDatasetDTU.rescale_extrinsics(extrinsics, intrinsics)
 
             ctxt_cameras, _, _, _ = CameraDatasetDTU.cam_iterator(
                 intrinsics,

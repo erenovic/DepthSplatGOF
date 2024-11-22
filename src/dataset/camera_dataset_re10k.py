@@ -197,8 +197,14 @@ class CameraDatasetRE10k(CameraDataset):
                 merged_index = {**merged_index, **index}
         return merged_index
     
-    def get_cameras_from_indices(self, chosen_scene: str, test_num: str, cam_indices: list[int]):
-
+    def get_cameras_from_indices(
+        self, 
+        chosen_scene: str, 
+        test_num: str, 
+        ctxt_cam_indices: list[int],
+        tgt_cam_indices: list[int],
+        mesh_cam_indices: list[int],
+    ):
         chunk_path = self.index[chosen_scene]
 
         # Load the chunk.
@@ -217,16 +223,12 @@ class CameraDatasetRE10k(CameraDataset):
                 print(f"Skipping {scene} because the field of view is too wide.")
                 continue
 
-            context_indices = cam_indices
-            target_indices = cam_indices
-            task_indices = cam_indices
-
             return self.cam_iterator(
                 intrinsics,
                 extrinsics,
-                context_indices,
-                target_indices,
-                task_indices,
+                ctxt_cam_indices,
+                tgt_cam_indices,
+                mesh_cam_indices,
                 sample["images"],
                 self.near,
                 self.far,

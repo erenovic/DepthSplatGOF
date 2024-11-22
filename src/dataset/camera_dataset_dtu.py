@@ -98,14 +98,15 @@ class CameraDatasetDTU(CameraDataset):
                 for chunk_index, chunk in enumerate(self.chunks)
                 if chunk_index % worker_info.num_workers == worker_info.id
             ]
-
+    
         for scene_id_w_test_num in self.scene_ids:
             scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
+            test_num = scene_id_w_test_num.split("_")[-1]
+            
             chunk_path = self.index[scene_id]
             # Load the chunk.
             chunk = torch.load(chunk_path)
 
-            test_num = scene_id_w_test_num.split("_")[-1]
 
             for sample in chunk:
                 scene = sample["key"]
@@ -233,16 +234,23 @@ class CameraDatasetDTU(CameraDataset):
         return vertices * 200.0
     
     @classmethod
-    def rescale_extrinsics(cls, extrinsics):
+    def rescale_extrinsics(cls, extrinsics, intrinsics):
         """
         The conversion of data from MVS dataset scales the extrinsics matrix last column
         (camera position) by (1. / 200). This function rescales the extrinsics to the original scale.
         """
         extrinsics[:, :, -1] *= 200.0
-        return extrinsics
+        # intrinsics[:, :2] *= 0.25
+        return extrinsics, intrinsics
     
-    def get_cameras_from_indices(self, chosen_scene: str, test_num: str, cam_indices: list[int]):
-
+    def get_cameras_from_indices(
+        self, 
+        chosen_scene: str, 
+        test_num: str, 
+        ctxt_cam_indices: list[int],
+        tgt_cam_indices: list[int],
+        mesh_cam_indices: list[int],
+    ):
         chunk_path = self.index[chosen_scene]
 
         # Load the chunk.
@@ -261,16 +269,12 @@ class CameraDatasetDTU(CameraDataset):
                 print(f"Skipping {scene} because the field of view is too wide.")
                 continue
 
-            context_indices = cam_indices
-            target_indices = cam_indices
-            task_indices = cam_indices
-
             return self.cam_iterator(
                 intrinsics,
                 extrinsics,
-                context_indices,
-                target_indices,
-                task_indices,
+                ctxt_cam_indices,
+                tgt_cam_indices,
+                mesh_cam_indices,
                 sample["images"],
                 self.near,
                 self.far,

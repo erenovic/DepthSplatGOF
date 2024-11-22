@@ -271,7 +271,14 @@ class CameraDatasetScannet(CameraDataset):
             return math.inf
         return int(match.groups()[0])
     
-    def get_cameras_from_indices(self, chosen_scene: str, test_num: str, cam_indices: list[int]):
+    def get_cameras_from_indices(
+        self, 
+        chosen_scene: str, 
+        test_num: str, 
+        ctxt_cam_indices: list[int],
+        tgt_cam_indices: list[int],
+        mesh_cam_indices: list[int],
+    ):
         # Load the scene.
         for scene_path in self.scenes:
             if scene_path.name == chosen_scene:
@@ -291,9 +298,9 @@ class CameraDatasetScannet(CameraDataset):
         return self.cam_iterator(
             intrinsics,
             extrinsics,
-            cam_indices,
-            cam_indices,
-            cam_indices,
+            ctxt_cam_indices,
+            tgt_cam_indices,
+            mesh_cam_indices,
             image_paths,
             self.near,
             self.far,

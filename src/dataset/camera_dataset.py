@@ -100,6 +100,9 @@ class CameraDataset(IterableDataset, ABC):
     def get_cameras_from_indices(
         self, 
         chosen_scene: str, 
-        cam_indices: list[int]
+        test_num: str, 
+        ctxt_cam_indices: list[int],
+        tgt_cam_indices: list[int],
+        mesh_cam_indices: list[int],
     ) -> tuple[list[Camera], list[Camera], list[Camera], str]:
         pass

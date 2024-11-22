@@ -183,6 +183,8 @@ class Gaussians:
             torch.tensor(rots, dtype=torch.float, device=device)
         )
 
+        print(f"Loaded {xyz.shape[0]} gaussians from {path}")
+
         return cls(
             means=torch.tensor(xyz, dtype=torch.float, device=device).unsqueeze(0),
             covariances=None,
@@ -234,6 +236,19 @@ class Gaussians:
         self.opacities = torch.cat([self.opacities, new_gaussians.opacities], dim=1)
         self.scales = torch.cat([self.scales, new_gaussians.scales], dim=1)
         self.rotations = torch.cat([self.rotations, new_gaussians.rotations], dim=1)
+
+    def subsample(self, indices: torch.Tensor) -> "Gaussians":
+        return Gaussians(
+            means=self.means[:, indices],
+            covariances=self.covariances[:, indices],
+            harmonics=self.harmonics[:, indices],
+            opacities=self.opacities[:, indices],
+            scales=self.scales[:, indices],
+            rotations=self.rotations[:, indices],
+            mask=None,
+            filter_3D=None,
+            view_ids=None
+        )
 
     def __len__(self) -> int:
         return self.means.shape[1]

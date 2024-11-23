@@ -1,5 +1,5 @@
 optimization:
-  iterations: 30000
+  iterations: 4000
 
   percent_dense: 0.01
   
@@ -17,16 +17,16 @@ optimization:
 
   lambda_dssim: 0.2
   lambda_distortion: 100.0
-  distortion_from_iter: 15000
+  distortion_from_iter: 2000
   lambda_depth_normal: 0.05
-  depth_normal_from_iter: 15000
+  depth_normal_from_iter: 2000
 
-  densify_from_iter: 500
-  densify_until_iter: 15000
+  densify_from_iter: 100
+  densify_until_iter: 2000
   densification_interval: 100
   densify_grad_threshold: 0.0002
 
-  opacity_reset_interval: 3000
+  opacity_reset_interval: 500
 
 dataset:
   sh_degree: 4
@@ -35,14 +35,14 @@ dataset:
   sample_more_highres: false
   use_decoupled_appearance: true
 
-testing_iterations: [1, 5000, 10000, 15000, 20000, 25000, 30000]
-saving_iterations: [1, 10000, 15000, 20000, 30000]
+testing_iterations: [1, 1000, 2000, 3000, 4000]
+saving_iterations: [1, 1000, 2000, 3000, 4000]
 checkpoint_iterations: []
 
-save_imgs_every_n_steps: 1000
+save_imgs_every_n_steps: 500
 
 model_path: null # outputs/2024-11-01/18-22-37/checkpoints/epoch_3-step_80000.ckpt
 ply_path: null
-checkpoint_path: null
+gaussian_path: null
 
 colmap_dir: null

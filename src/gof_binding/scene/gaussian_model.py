@@ -24,7 +24,7 @@ from src.gof_binding.utils.sh_utils import RGB2SH
 from src.gof_binding.utils.general_utils import inverse_sigmoid, get_expon_lr_func, build_rotation
 from src.gof_binding.utils.general_utils import strip_symmetric, build_scaling_rotation
 from src.gof_binding.scene.appearance_network import AppearanceNetwork
-from src.gof_binding.finetuning_config import OptimizationCfg
+from src.config.finetuning_config import OptimizationCfg
 from src.dataset.camera import Camera
 
 
@@ -303,7 +303,9 @@ class GaussianModel:
     ):
         self.spatial_lr_scale = spatial_lr_scale
 
-        points = torch.from_numpy(pcd.points)
+        # Following MVSplat, we scale points by 1 / 200.
+        points = torch.from_numpy(pcd.points) / 200.
+        
         fused_point_cloud = points.float().cuda()
         fused_color = RGB2SH(torch.tensor(np.asarray(pcd.colors)).float().cuda())
         features = torch.zeros((fused_color.shape[0], 3, (self.max_sh_degree + 1) ** 2)).float().cuda()

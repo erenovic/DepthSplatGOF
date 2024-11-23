@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import Optional
+from pathlib import Path
 
 
 @dataclass
@@ -54,8 +55,8 @@ class FinetuningCfg:
     checkpoint_iterations: list[int]
 
     save_imgs_every_n_steps: int
-    ply_path: Optional[str]
-    model_path: Optional[str]
-    checkpoint_path: Optional[str]
+    ply_path: Optional[Path]
+    model_path: Optional[Path]
+    checkpoint_path: Optional[Path]
 
-    colmap_dir: Optional[str]
+    colmap_dir: Optional[Path]

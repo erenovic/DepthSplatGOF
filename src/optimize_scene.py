@@ -33,6 +33,7 @@ with install_import_hook(
     from src.dataset.camera import calculate_cameras_extent
     from src.model.types import Gaussians
     from src.extract_mesh import save_model_depth_and_normal
+    from src.dataset.camera_dataset import CameraDataset
 
 
 @hydra.main(
@@ -60,35 +61,44 @@ def optimize_scene(cfg_dict: DictConfig):
     )
 
     ####### Get the encoder #####################
-    if finetuning_cfg.model_path:
+    # Folder format: data/time/dtu_results/mesh/nctxt3/iter_190000/scene_id/test_num/model_path
+    if model_path_provided:
         print(cyan(f"Loading model from {finetuning_cfg.model_path}..."))
         loaded_model = load_model(
-            Path(finetuning_cfg.model_path), 
+            finetuning_cfg.model_path, 
             cfg, load_decoder=True
         )
         encoder = loaded_model["encoder"]
         decoder = loaded_model["decoder"]
 
-        base_dir = Path(finetuning_cfg.model_path).parent.parent
-        method_prefix = "finetune_model"
-        iteration = int(Path(finetuning_cfg.model_path).stem.split("_")[-1])
-    
+        base_dir = finetuning_cfg.model_path.parent.parent
+        test_num = finetuning_cfg.model_path.parent.stem
+        method_prefix = test_num + "_" + "finetune_model"
+
+    elif ply_path_provided:
+        print(cyan(f"Loading initial Gaussians from {finetuning_cfg.ply_path}..."))
+        base_dir = finetuning_cfg.ply_path.parent.parent
+        test_num = finetuning_cfg.ply_path.parent.stem
+        method_prefix = test_num + "_" + "finetune_checkpoint"
+        
     else:
         # TODO: Need to add ply support here!
         print(cyan("Optimizing Gaussians from base point cloud"))
         base_dir = Path("output")
         method_prefix = "finetune_base"
-        iteration = 0
 
     if cfg_dict.output_dir:
-        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
+        root_save_dir = Path(cfg_dict.output_dir)
     else:
-        root_save_dir = base_dir / method_prefix / f"iter_{iteration}"
+        root_save_dir = base_dir / method_prefix
 
     ####### Get the dataset #####################
-    dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
+    # Set scene_id from folder system
+    scene_id = finetuning_cfg.ply_path.parent.parent.stem
+    cfg.dataset.scene_ids=[scene_id + "_" + test_num]
+    dataset: CameraDataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
-    for (ctxt_cameras, tgt_cameras, optimization_cameras) in dataset:
+    for (ctxt_cameras, tgt_cameras, optimization_cameras, test_num) in dataset:
         ctxt_cameras = patch_shim(
             ctxt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
@@ -102,7 +112,7 @@ def optimize_scene(cfg_dict: DictConfig):
         scene = ctxt_cameras[0].image_name.split("_")[0]
         print(cyan(f"Optimizing scene {scene}..."))
 
-        save_dir = root_save_dir / scene
+        save_dir = root_save_dir
         makedirs(save_dir, exist_ok=True)
 
         logger = set_logger(cfg_dict, save_dir)
@@ -112,8 +122,9 @@ def optimize_scene(cfg_dict: DictConfig):
         )
 
         gaussian_model = GaussianModel(finetuning_cfg.dataset.sh_degree)
+        device = torch.device("cuda")
 
-        background = torch.tensor([1.0, 1.0, 1.0], device=torch.device("cuda")) 
+        background = torch.tensor([1.0, 1.0, 1.0], device=device) 
         background = (0 * background) if not finetuning_cfg.dataset.white_background else background
 
         ####### Initialize the gaussians ######################
@@ -153,7 +164,14 @@ def optimize_scene(cfg_dict: DictConfig):
         else:
             if finetuning_cfg.ply_path is not None:
                 print(cyan(f"Loading PLY file from {finetuning_cfg.ply_path}..."))
-                gaussian_model.load_ply(finetuning_cfg.ply_path)
+                gaussian_model.load_from_gaussians(
+                    Gaussians.load_ply(
+                        max_sh_degree=finetuning_cfg.dataset.sh_degree,
+                        path=finetuning_cfg.ply_path,
+                        device=device
+                    ), 
+                    spatial_lr_scale=cameras_extent
+                )
             else:
                 print(cyan("Initializing from COLMAP..."))
                 colmap_scenes = glob.glob(f"{finetuning_cfg.colmap_dir}/*")
@@ -217,6 +235,7 @@ def optimize_scene(cfg_dict: DictConfig):
         ####### Extract and save the mesh ###############
         marching_tetrahedra_with_binary_search(
             save_dir / "mesh",
+            optimization_cameras,
             optimization_cameras,
             optimized_gaussians,
             background,

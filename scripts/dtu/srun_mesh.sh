@@ -35,7 +35,7 @@ echo "OUTPUT_DIR      = $MESH_DIR"
 CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=dtu \
     dataset.scene_ids=[] \
     dataset.test_chunk_interval=1 \
-    dataset.image_shape=[256,256] \
+    dataset.image_shape=[512,576] \
     dataset/view_sampler=evaluation \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
     dataset.view_sampler.index_path=$MESH_INDEX_PATH \

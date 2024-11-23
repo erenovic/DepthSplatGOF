@@ -48,9 +48,13 @@ EVAL_INDEX_PATHS["4"]="assets/dtu_indices/eval/nctxt4.json"
 EVAL_INDEX_PATHS["6"]="assets/dtu_indices/eval/nctxt6.json"
 
 MESH_INDEX_PATHS["3"]="assets/dtu_indices/mesh/nctxt3.json"
+MESH_INDEX_PATHS["4"]="assets/dtu_indices/mesh/nctxt4.json"
+MESH_INDEX_PATHS["6"]="assets/dtu_indices/mesh/nctxt6.json"
 
 # Dataset directory for evaluation
 export DATASET_DIR=datasets/mvs_training/dtu_chunks
+
+echo $MODEL_DIR
 
 # KEEP FIXED: Checkpoint dir for evaluation and the iteration for loading
 export CHECKPOINT_DIR=$MODEL_DIR/checkpoints

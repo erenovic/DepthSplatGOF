@@ -1,38 +1,12 @@
 #!/bin/bash
 
-### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
-### Note: --gres=gpu:x should equal to ntasks-per-node
-#SBATCH --job-name=optim_dtu
-#SBATCH --nodes=1               # should match with trainer.num_nodes
-########SBATCH --ntasks=2              # total number of tasks (CPU cores)
-#SBATCH --ntasks-per-node=2
-##SBATCH --gpus-per-node=2
-#SBATCH --gpus=rtx_4090:2
-########SBATCH --cpus-per-task=3
-#SBATCH --ntasks=2
-#SBATCH --cpus-per-task=10
-#SBATCH --mem-per-cpu=10g
-#SBATCH --gres=gpumem:24g        # gpu per node
-##SBATCH --constraint=rtx_4090
-#SBATCH --time=24:00:00
+# Source the parse_args.sh script to access the function
+. ./scripts/parse_args.sh
 
-#SBATCH --output=./slurm_files/%x-%j.out
-#SBATCH --error=./slurm_files/%x-%j.err
+# Call parse_args and pass variable names to set them indirectly
+parse_args "$@"
 
-#SBATCH --mail-type=all
-#SBATCH --mail-user=ecetin@student.ethz.ch
-
-# Initialize conda
-eval "$(conda shell.bash hook)"
-
-# Activate your conda environment
-module load eth_proxy
-conda activate gensplat
-
-export HYDRA_FULL_ERROR=1
-export TORCH_USE_CUDA_DSA=1
-export CUDA_LAUNCH_BLOCKING=1
-export TYPE_CHECKING=1
+. ./scripts/dtu/set_env_vars.sh -n $N_CTXT_VIEWS -m $MODEL_DIR -i $ITER
 
 #################################################################
 echo "STARTING THE TRAINING"

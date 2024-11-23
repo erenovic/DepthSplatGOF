@@ -33,6 +33,9 @@ def view_scene(cfg_dict: DictConfig):
     
     plys_list = list(cfg.ply_dir.glob("*.ply"))
 
+    print(cyan(f"Checking folder {cfg.ply_dir} for ply files."))
+    print(cyan(f"Found {len(plys_list)} ply files."))
+    
     gaussians_cand = [ply for ply in plys_list if "gaussians" in ply.name]
     assert len(gaussians_cand) == 1, "Please provide a single gaussians ply file."
     gaussians_ply = gaussians_cand[0]
@@ -47,15 +50,21 @@ def view_scene(cfg_dict: DictConfig):
         extraction_details = json.load(f)
 
     context_view_ids = extraction_details["context_indices"]
-    scene_id = extraction_details["scene_id"]
-    scene_id = "_".join(scene_id.split("_")[:-1])
-    test_num = scene_id.split("_")[-1]
+    scene_id_full = extraction_details["scene_id"]
+    scene_id = "_".join(scene_id_full.split("_")[:-1])
+    test_num = scene_id_full.split("_")[-1]
 
     print(cyan(f"Context view ids: {context_view_ids}"))
 
     dataset: CameraDataset = get_dataset(cfg.dataset, "test", step_tracker=None)
 
-    ctxt_cameras, _, _, _ = dataset.get_cameras_from_indices(scene_id, test_num, context_view_ids)
+    ctxt_cameras, _, _, _ = dataset.get_cameras_from_indices(
+        scene_id, 
+        test_num, 
+        context_view_ids,   # Repeated because other cams not required
+        context_view_ids,
+        context_view_ids
+    )
 
     viser_viewer = ViewerGui(
         gaussians_ply, 

@@ -226,10 +226,22 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         # gaussians.opacities = filtered_opacities
         # gaussians.scales = filtered_scales
 
+        ######## Subsample the gaussians ############
+        # Get indices of Gaussians which are in the largest 0.8 percentile of opacities
+        indices = torch.argsort(gaussians.opacities, descending=True, dim=1).flatten()
+        indices = indices[:int(0.8 * len(gaussians))]
+        
+        print(f"Number of Gaussians before subsampling: {len(gaussians)}")
+        gaussians = gaussians.subsample(indices)
+        print(f"Number of Gaussians after subsampling: {len(gaussians)}")
+
+        # Plot the histogram of opacities
+        import matplotlib.pyplot as plt
+        plt.hist(gaussians.opacities.cpu().numpy().flatten(), bins=100)
+        plt.savefig(save_dir / "opacity_hist.png")
+
         num_gaussians = (
-            gaussians.mask.sum().item()
-            if gaussians.mask is not None
-            else gaussians.means.shape[1]
+            gaussians.mask.sum().item() if gaussians.mask is not None else len(gaussians)
         )
         print("Active number of Gaussians:", num_gaussians)
 

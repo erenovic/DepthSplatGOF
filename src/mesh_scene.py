@@ -9,7 +9,6 @@ import torch
 import hydra
 import warnings
 from omegaconf import DictConfig
-import trimesh
 import os
 import time
 
@@ -24,6 +23,7 @@ with install_import_hook(
     from src.logging import cyan
     from src.model.types import Gaussians
     from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
+    from src.dataset.camera_dataset import CameraDataset
     from src.dataset import get_dataset
 
 
@@ -39,21 +39,17 @@ def merge_gaussians(cfg_dict: DictConfig):
 
     # scene_parent_dir is the parent directory of the scenes estimated
     scene_parent_dir = cfg.meshing.mesh_evaluation_cfg.scene_parent_dir
-    dataset_dir = cfg.dataset.roots[0]  # Assumes only one dataset root path is used
-    index_path = cfg.dataset.view_sampler.index_path
-
-    dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
     # Iterate over scenes in the args.scene_parent_dir
     scene_dirs = [Path(p) for p in sorted(scene_parent_dir.glob("*"))]
-    
-    # Load index json file
-    with open(index_path, 'r') as f:
-        index = json.load(f)
+
+    dataset: CameraDataset = get_dataset(cfg.dataset, "test", step_tracker=None)
 
     for scene_dir in scene_dirs:
 
         if scene_dir.is_file(): continue
+
+        print(cyan(f"Processing scene: {scene_dir}"))
 
         device = torch.device("cuda")
 
@@ -69,37 +65,47 @@ def merge_gaussians(cfg_dict: DictConfig):
             view_ids=None
         )
 
-        all_view_ids = []
+        full_scene_dir = scene_dir / "full_scene"
+        os.makedirs(full_scene_dir, exist_ok=True)
+        
+        ctxt_cameras = []
+        tgt_cameras = []
+        mesh_cameras = []
+        test_nums = []
 
         for test_dir in scene_dir.iterdir():
 
             if test_dir.name == "full_scene": continue
             if test_dir.is_file(): continue
 
+            mesh_extraction_details_path = test_dir / "mesh_extraction_details.json"
+            with open(mesh_extraction_details_path, "r") as f:
+                extraction_details = json.load(f)
+
+            context_view_ids = extraction_details["context_indices"]
+            target_view_ids = extraction_details["target_indices"]
+            mesh_view_ids = extraction_details["mesh_indices"]
+            scene_id_full = extraction_details["scene_id"]
+            scene_id = "_".join(scene_id_full.split("_")[:-1])
+            test_num = scene_id_full.split("_")[-1]
+            test_nums.append(test_num)
+            
+            test_ctxt_cameras, test_tgt_cameras, test_mesh_cameras, _ = (
+                dataset.get_cameras_from_indices(
+                    scene_id, 
+                    test_num, 
+                    context_view_ids, 
+                    target_view_ids, 
+                    mesh_view_ids
+                )
+            )
+
+            ctxt_cameras.extend(test_ctxt_cameras)
+            tgt_cameras.extend(test_tgt_cameras)
+            mesh_cameras.extend(test_mesh_cameras)
+
             print(cyan(f"Adding {test_dir} Gaussians to full set of Gaussians"))
 
-            scene_id = scene_dir.name
-            test_num = test_dir.name
-            current_test_id = "_".join([scene_id, test_num])
-
-            # Find the context and target view ids, there might be a slight mismatch in ids
-            # e.g., scene0707 and scene0707_00
-            for index_scene_id_with_test_num in index.keys():
-
-                if current_test_id == index_scene_id_with_test_num:
-                    # TODO: Handle multiple context and target views
-                    _index = index[current_test_id]
-
-                    if isinstance(_index, list):
-                        context_view_ids = _index[0]["context"]
-                    else:
-                        context_view_ids = _index["context"]
-                    
-                    break
-
-            all_view_ids.extend(context_view_ids)
-
-            estimated_mesh_path = test_dir / "mesh_binary_search_7.ply"
             estimated_gaussians_path = test_dir / "gaussians.ply"
 
             gaussians = Gaussians.load_ply(
@@ -109,22 +115,19 @@ def merge_gaussians(cfg_dict: DictConfig):
             )
             scene_gaussians.merge(gaussians)
 
-        full_scene_dir = scene_dir / "full_scene"
-        os.makedirs(full_scene_dir, exist_ok=True)
-
         scene_gaussians.export_ply(full_scene_dir / "merged_gaussians.ply")
+
+        ctxt_cameras = list({camera.uid: camera for camera in ctxt_cameras}.values())
+        tgt_cameras = list({camera.uid: camera for camera in tgt_cameras}.values())
+        mesh_cameras = list({camera.uid: camera for camera in mesh_cameras}.values())
 
         torch.cuda.synchronize()
         mesh_time = time.time()
 
-        all_cameras = dataset.get_scene_cameras(scene_id, all_view_ids)
-
-        ctxt_cameras = [all_cameras[idx] for idx in all_view_ids]
-
         marching_tetrahedra_with_binary_search(
             render_path=full_scene_dir,
             context_views=ctxt_cameras,
-            views=all_cameras,
+            views=mesh_cameras,
             gaussians=scene_gaussians,
             background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
             kernel_size=0.0,
@@ -136,6 +139,37 @@ def merge_gaussians(cfg_dict: DictConfig):
 
         torch.cuda.synchronize()
         mesh_time = time.time() - mesh_time
+
+        # Get GPU model for logging
+        gpu_model = torch.cuda.get_device_name(0)
+
+        num_gaussians = (
+            gaussians.mask.sum().item() if gaussians.mask is not None else len(gaussians)
+        )
+
+        # Save camera indices as a json file for context, target and mesh cameras
+        results = {
+            "scene_id": scene_id + "_fullscene",
+            "test_nums": test_nums,
+            "image_shape": (ctxt_cameras[0].image_height, ctxt_cameras[0].image_width),
+            "num_context_views": len(ctxt_cameras),
+            "num_gaussians": num_gaussians,
+            "visual_metrics": {
+                "psnr": None,
+                "ssim": None,
+                "lpips": None
+            },
+            "encoder_time": None,
+            "mesh_time": mesh_time,
+            "gpu_model": gpu_model,
+            "context_indices": [camera.uid for camera in ctxt_cameras],
+            "target_indices": [camera.uid for camera in tgt_cameras],
+            "mesh_indices": [camera.uid for camera in mesh_cameras],
+            "near": ctxt_cameras[0].znear.item(),
+            "far": ctxt_cameras[0].zfar.item(),
+        }
+        with open(full_scene_dir / "mesh_extraction_details.json", "w") as f:
+            json.dump(results, f, indent=4)
 
 
 if __name__ == "__main__":

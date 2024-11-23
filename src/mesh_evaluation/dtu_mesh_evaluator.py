@@ -26,7 +26,7 @@ class DTUMeshEvaluator(MeshEvaluator):
             str(estimation_path)
         )
         num_faces = np.asarray(estimated_mesh.triangles).shape[0]
-        tgt_number_of_triangles = int(num_faces * 0.1)
+        tgt_number_of_triangles = int(num_faces * 0.5)
         print(cyan(f"Reducing number of faces from {num_faces} to {tgt_number_of_triangles}"))
 
         reduced_mesh = estimated_mesh.simplify_quadric_decimation(

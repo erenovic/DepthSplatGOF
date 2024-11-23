@@ -76,8 +76,8 @@ class CameraDataset(IterableDataset, ABC):
                 ctxt_cameras.append(cam)
             if camera_index in target_indices:
                 tgt_cameras.append(cam)
-            
-            task_cameras.append(cam)
+            if camera_index in task_indices:
+                task_cameras.append(cam)
 
         return ctxt_cameras, tgt_cameras, task_cameras, test_num
 

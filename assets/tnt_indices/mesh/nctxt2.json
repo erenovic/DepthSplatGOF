@@ -1,0 +1,20 @@
+{
+    "Meetingroom_00": [
+        {
+            "context": [4, 10], 
+            "target": [5, 7, 9]
+        }
+    ],
+    "Meetingroom_01": [
+        {
+            "context": [27, 31], 
+            "target": [28, 29, 30]
+        }
+    ],
+    "Barn_00": [
+        {
+            "context": [4, 12], 
+            "target": [5, 7, 10]
+        }
+    ]
+}

@@ -12,6 +12,7 @@ import numpy as np
 from einops import rearrange
 import json
 import time
+import matplotlib.pyplot as plt
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -33,6 +34,15 @@ with install_import_hook(
     from src.misc.image_io import prep_image
     from src.visualization.vis_depth import depth_map, viz_depth_tensor
     from src.evaluation.metrics import compute_psnr, compute_ssim, compute_lpips
+
+
+def plot_opacity_histogram(opacities: np.ndarray, save_dir: Path):
+    plt.hist(opacities, bins=100)
+    plt.xlabel("Opacity")
+    plt.ylabel("Frequency")
+    plt.title("Histogram of Opacities")
+    plt.savefig(save_dir / "opacity_histogram.png")
+    plt.close()
 
 
 def save_model_depth_and_normal(
@@ -229,16 +239,16 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         ######## Subsample the gaussians ############
         # Get indices of Gaussians which are in the largest 0.8 percentile of opacities
         indices = torch.argsort(gaussians.opacities, descending=True, dim=1).flatten()
-        indices = indices[:int(0.8 * len(gaussians))]
+        indices = indices[:int(1.0 * len(gaussians))]
         
         print(f"Number of Gaussians before subsampling: {len(gaussians)}")
         gaussians = gaussians.subsample(indices)
         print(f"Number of Gaussians after subsampling: {len(gaussians)}")
 
-        # Plot the histogram of opacities
-        import matplotlib.pyplot as plt
-        plt.hist(gaussians.opacities.cpu().numpy().flatten(), bins=100)
-        plt.savefig(save_dir / "opacity_hist.png")
+        plot_opacity_histogram(
+            gaussians.opacities.cpu().numpy().flatten(),
+            save_dir
+        )
 
         num_gaussians = (
             gaussians.mask.sum().item() if gaussians.mask is not None else len(gaussians)

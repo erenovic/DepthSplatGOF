@@ -57,14 +57,18 @@ class LossSmoothness(
         else:
             weight = self.cfg.weight
 
-        disparity_min = 1. / batch["context"]["far"][..., None, None]
-        disparity_max = 1. / batch["context"]["near"][..., None, None]
-        disparity = 1. / (depth + 1e-6)
-
-        disparity_sigmoid = (disparity - disparity_min) / (disparity_max - disparity_min)
+        far = batch["context"]["far"][..., None, None]
+        near = batch["context"]["near"][..., None, None]
+        # disparity_min = 1. / far
+        # disparity_max = 1. / near
+        # # depth cannot be 0, it is between near and far
+        # disparity = 1. / depth
+        # disparity_sigmoid = (disparity - disparity_min) / (disparity_max - disparity_min)
+        # This is equivalent to:
+        disparity_sigmoid = ((far - depth) * near) / ((far - near) * depth)
 
         mean_disparity = disparity_sigmoid.mean(dim=(2, 3), keepdim=True)
-        disparity_sigmoid = disparity_sigmoid / mean_disparity
+        disparity_sigmoid = disparity_sigmoid / (mean_disparity + 1e-7)
 
         # grad_disp_x: (B, V, H, W-1), grad_disp_y: (B, V, H-1, W)
         grad_disp_x = torch.abs(disparity_sigmoid[:, :, :, :-1] - disparity_sigmoid[:, :, :, 1:])

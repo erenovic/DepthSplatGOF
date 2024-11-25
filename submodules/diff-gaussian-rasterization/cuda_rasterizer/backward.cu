@@ -492,10 +492,15 @@ __device__ void computeView2Gaussian_backward(
 	dL_dS_inv_square.z += dL_dC * t2.z * t2.z;
 	// float3 S_inv_square = {1.0f / (scale.x * scale.x), 1.0f / (scale.y * scale.y), 1.0f / (scale.z * scale.z)};
 	glm::vec3 dL_dscale_idx = {
-		-2 / scale.x * S_inv_square.x * dL_dS_inv_square.x,
-		-2 / scale.y * S_inv_square.y * dL_dS_inv_square.y,
-		-2 / scale.z * S_inv_square.z * dL_dS_inv_square.z
+		-2 / (scale.x + 1e-7) * S_inv_square.x * dL_dS_inv_square.x,
+		-2 / (scale.y + 1e-7) * S_inv_square.y * dL_dS_inv_square.y,
+		-2 / (scale.z + 1e-7) * S_inv_square.z * dL_dS_inv_square.z
 	};
+	// glm::vec3 dL_dscale_idx = {
+	// 	-2 / scale.x * S_inv_square.x * dL_dS_inv_square.x,
+	// 	-2 / scale.y * S_inv_square.y * dL_dS_inv_square.y,
+	// 	-2 / scale.z * S_inv_square.z * dL_dS_inv_square.z
+	// };
 	
 	// write to memory 
 	// Gradients of loss w.r.t. scale

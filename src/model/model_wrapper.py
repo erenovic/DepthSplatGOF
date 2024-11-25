@@ -468,7 +468,7 @@ class ModelWrapper(LightningModule):
                             valid_depth_mask=valid_depth_mask,
                         )
                     self.log(f"loss/{loss_fn.name}_intermediate", loss)
-                    total_loss = (
+                    total_loss: Tensor = (
                         total_loss + self.train_cfg.intermediate_loss_weight * loss
                     )
 
@@ -490,6 +490,9 @@ class ModelWrapper(LightningModule):
         self.log("info/far", batch["context"]["far"].detach().cpu().numpy().mean())
         self.log("info/global_step", self.global_step)  # hack for ckpt monitor
 
+        self.log("info/gaussian_min_scale_norm", gaussians.scales.norm(dim=-1).min())
+        self.log("info/gaussian_max_scale_norm", gaussians.scales.norm(dim=-1).max())
+
         # Tell the data loader processes about the current step.
         if self.step_tracker is not None:
             self.step_tracker.set_step(self.global_step)
@@ -498,6 +501,26 @@ class ModelWrapper(LightningModule):
         #     os.system("nvidia-smi")
 
         return total_loss
+   
+    # def on_after_backward(self) -> None:
+    #     valid_gradients = True
+    #     invalid_grads = []
+    #     for name, param in self.named_parameters():
+    #         if param.grad is not None:
+    #             valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
+    #             if not valid_gradients:
+    #                 print(name)
+
+    #     if not valid_gradients:
+    #         print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
+    #         # Access logger and print all separate losses)
+    #         print(self._trainer._results["training_step.loss/mse"])
+    #         print(self._trainer._results["training_step.loss/lpips"])
+    #         # print(self._trainer._results["training_step.loss/depth_distortion"])
+    #         print(self._trainer._results["training_step.loss/depth_normal_consistency"])
+    #         # print(self._trainer._results["training_step.loss/smoothness"])
+
+    #         self.zero_grad()
 
     def test_step(self, batch, batch_idx):
         batch: BatchedExample = self.data_shim(batch)

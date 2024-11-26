@@ -52,6 +52,8 @@ def evaluate_mesh(cfg_dict: DictConfig):
             test_num = test_dir.name
             current_test_id = "_".join([scene_id, test_num])
 
+            print(cyan(f"Processing Scene `{scene_id}`"))
+
             with open(mesh_extraction_details_path, "r") as f:
                 extraction_details = json.load(f)
 
@@ -61,6 +63,8 @@ def evaluate_mesh(cfg_dict: DictConfig):
             image_shape = tuple(extraction_details["image_shape"])
             
             print(cyan(f"Context view ids: {context_view_ids}"))
+            print(cyan(f"Near: {near}, Far: {far}"))
+            print(cyan(f"Image shape: {image_shape}"))
         
             if dataset == "scannet":
                 from src.mesh_evaluation.scannet_mesh_evaluator import (
@@ -74,23 +78,20 @@ def evaluate_mesh(cfg_dict: DictConfig):
                 raise ValueError(f"Invalid dataset: {dataset}")
 
             mesh_evaluator = MeshEvaluator(cfg.meshing.mesh_evaluation_cfg, estimated_mesh_path)
-            gt_pcd_path, intrinsics, extrinsics = mesh_evaluator.get_gt_pcd_and_cameras(
-                dataset_dir, scene_id, test_num, context_view_ids, image_shape, near, far
-            )
-            mesh_evaluator.set_stl_pcd(gt_pcd_path)
-            mesh_evaluator.set_observation_mask(int(scene_id.split("_")[0][4:]))
-            mesh_evaluator.set_above_plane_mask(int(scene_id.split("_")[0][4:]))
+            # _, intrinsics, extrinsics = mesh_evaluator.get_gt_pcd_and_cameras(
+            #     dataset_dir, scene_id, test_num, context_view_ids, image_shape, near, far
+            # )
 
             print(cyan(f"Cleaning mesh for {test_dir}"))
 
-            context_view_ids = [23, 24, 33]
+            # context_view_ids = [23, 24, 33]
             print(f"Clean meshes with views {context_view_ids}")
 
             clean_mesh_path = mesh_evaluator.clean_mesh(
                 scan_id=int(scene_id.split("_")[0][4:]),
                 imgs_idx=context_view_ids,
-                extrinsics=extrinsics,
-                intrinsics=intrinsics,
+                extrinsics=None,
+                intrinsics=None,
                 img_shape=image_shape
             )
             print(cyan(f"Saved cleaned mesh to {clean_mesh_path}"))

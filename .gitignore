@@ -166,6 +166,7 @@ cython_debug/
 /output
 /outputs
 /checkpoints
+/scratch
 /datasets
 /gof_submodules
 /.vscode

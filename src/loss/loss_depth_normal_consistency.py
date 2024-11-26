@@ -10,7 +10,6 @@ from ..dataset.types import BatchedExample
 from ..model.decoder.decoder import DecoderOutput
 from ..model.types import Gaussians
 from .loss import Loss
-from src.geometry.projection import get_fov
 
 
 @dataclass
@@ -49,18 +48,11 @@ class LossDepthNormalConsistency(
             near = near * scale
             far = far * scale
         
-        fov_x, fov_y = get_fov(intrinsics).unbind(dim=-1)
         c2w = extrinsics
 
-        fx = W / (2 * (fov_x / 2.).tan())
-        fy = H / (2 * (fov_y / 2.).tan())
-
-        intrins = torch.zeros(B, 3, 3).to(depthmap.device)  # Initialize a tensor of shape (B, 3, 3)
-        intrins[:, 0, 0] = fx
-        intrins[:, 1, 1] = fy
-        intrins[:, 0, 2] = W / 2.
-        intrins[:, 1, 2] = H / 2.
-        intrins[:, 2, 2] = 1
+        unnormalized_intrinsics = intrinsics.clone()
+        unnormalized_intrinsics[:, 0] = unnormalized_intrinsics[:, 0] * W
+        unnormalized_intrinsics[:, 1] = unnormalized_intrinsics[:, 1] * H
         
         grid_x, grid_y = torch.meshgrid(
             torch.arange(W, device=depthmap.device).float() + 0.5, 
@@ -72,7 +64,7 @@ class LossDepthNormalConsistency(
         rays_d = torch.bmm(
             torch.bmm(
                 repeat(points, 'n d -> b n d', b=B), 
-                intrins.inverse().transpose(1, 2)
+                unnormalized_intrinsics.inverse().transpose(1, 2)
             ),
             c2w[:,:3,:3].transpose(1, 2)
         )

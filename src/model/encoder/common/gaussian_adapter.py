@@ -82,6 +82,7 @@ class GaussianAdapter(nn.Module):
         scales = scale_min + (scale_max - scale_min) * scales.sigmoid()
         h, w = image_shape
         pixel_size = 1 / torch.tensor((w, h), dtype=torch.float32, device=extrinsics.device)
+        # pixel_size = 1 / torch.tensor((256, 256), dtype=torch.float32, device=extrinsics.device)
         multiplier = self.get_scale_multiplier(intrinsics, pixel_size)
         scales = scales * depths[..., None] * multiplier[..., None]
 

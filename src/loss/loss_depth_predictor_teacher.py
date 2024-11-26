@@ -78,6 +78,7 @@ class LossDepthPredictorTeacher(
     
         return max_weight * scale
     
+    @torch.no_grad()
     def run_teacher(self, batch: BatchedExample, supervise_intermediate_depth: bool) -> Tensor:
         if supervise_intermediate_depth: self.teacher.train()
 
@@ -89,28 +90,27 @@ class LossDepthPredictorTeacher(
             or self.teacher_cfg.multiview_trans_nearest_n_views is not None
         ):
             assert self.teacher_cfg.costvolume_nearest_n_views is not None
-            with torch.no_grad():
-                xyzs = context["extrinsics"][:, :, :3, -1].detach()
-                cameras_dist_matrix = torch.cdist(xyzs, xyzs, p=2)
-                cameras_dist_index = torch.argsort(cameras_dist_matrix)
+            
+            xyzs = context["extrinsics"][:, :, :3, -1].detach()
+            cameras_dist_matrix = torch.cdist(xyzs, xyzs, p=2)
+            cameras_dist_index = torch.argsort(cameras_dist_matrix)
 
-                cameras_dist_index = cameras_dist_index[
-                    :, :, :self.teacher_cfg.costvolume_nearest_n_views
-                ]
+            cameras_dist_index = cameras_dist_index[
+                :, :, :self.teacher_cfg.costvolume_nearest_n_views
+            ]
         else:
             cameras_dist_index = None
         
         # Estimate using the teacher
-        with torch.no_grad():
-            teacher_results_dict = self.teacher(
-                context["image"],
-                attn_splits_list=[2],
-                min_depth=1. / context["far"],
-                max_depth=1. / context["near"],
-                intrinsics=context["intrinsics"],
-                extrinsics=context["extrinsics"],
-                nn_matrix=cameras_dist_index,
-            )
+        teacher_results_dict = self.teacher(
+            context["image"],
+            attn_splits_list=[2],
+            min_depth=1. / context["far"],
+            max_depth=1. / context["near"],
+            intrinsics=context["intrinsics"],
+            extrinsics=context["extrinsics"],
+            nn_matrix=cameras_dist_index,
+        )
 
         # list of [B, V, H, W], with all the intermediate depths
         depth_preds = teacher_results_dict['depth_preds']

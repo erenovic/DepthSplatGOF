@@ -15,7 +15,7 @@ max_fov: 100.0
 
 skip_bad_shape: true
 near: 0.5
-far: 100.0
+far: 30.0
 baseline_scale_bounds: true
 shuffle_val: true
 test_len: -1

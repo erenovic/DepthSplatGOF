@@ -19,14 +19,19 @@ from src.logging import cyan
 
 
 class DTUMeshEvaluator(MeshEvaluator):
-    def __init__(self, cfg, estimation_path: Path):
+    def __init__(self, cfg, estimation_path: Path, set_idx: int = 0):
         super().__init__(cfg, estimation_path)
 
         estimated_mesh: o3d.geometry.TriangleMesh = o3d.io.read_triangle_mesh(
             str(estimation_path)
         )
+
+        # NOTE: Temporary solution: Subsample meshes to have fewer faces, required for
+        # mesh cleaning with frustum
         num_faces = np.asarray(estimated_mesh.triangles).shape[0]
-        tgt_number_of_triangles = int(num_faces * 0.5)
+        # Subsample number of faces to have a similar number of faces to training config
+        SUBSAMPLE_RATIO = (256 * 256) / (9 * 576 * 800)
+        tgt_number_of_triangles = int(num_faces * SUBSAMPLE_RATIO)
         print(cyan(f"Reducing number of faces from {num_faces} to {tgt_number_of_triangles}"))
 
         reduced_mesh = estimated_mesh.simplify_quadric_decimation(
@@ -46,7 +51,7 @@ class DTUMeshEvaluator(MeshEvaluator):
         self.to_tensor = tf.ToTensor()
         self.calibration_dir = Path("datasets/dtu_gof/Calibration/cal18")
         self.stl_dir = Path("datasets/dtu_gof/Points/stl")
-        self.DTU_DIR = Path("datasets/dtu_gof/DTU")
+        self.DTU_DIR = Path(f"datasets/DTU_TEST/set{set_idx}")
 
     def set_stl_pcd(self, stl_path: Path):
 
@@ -146,14 +151,18 @@ class DTUMeshEvaluator(MeshEvaluator):
         # Get 3 zero padded scan_idx
         gt_mesh_path = self.stl_dir / f"stl{scan_idx.zfill(3)}_total.ply"
 
+        # self.set_stl_pcd(gt_mesh_path)
+        # self.set_observation_mask(int(scene_id.split("_")[0][4:]))
+        # self.set_above_plane_mask(int(scene_id.split("_")[0][4:]))
+
         return gt_mesh_path, intrinsics, extrinsics
 
     def clean_mesh(
         self, 
         scan_id: int, 
         imgs_idx: list[int],
-        extrinsics: torch.Tensor,
-        intrinsics: torch.Tensor,
+        extrinsics: torch.Tensor | None,
+        intrinsics: torch.Tensor | None,
         img_shape: tuple[int, int]
     ) -> Path:
         clean_mesh_path = self.save_dir / "cleaned.ply"

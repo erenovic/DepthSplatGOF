@@ -26,6 +26,8 @@ class LossOpacityRegularizationCfgWrapper:
 class LossOpacityRegularization(
     Loss[LossOpacityRegularizationCfg, LossOpacityRegularizationCfgWrapper]
 ):
+    EPS: int = 1e-3
+
     def loss_weight(self, global_step: int, max_weight: float) -> float:
         if self.cfg.warmup_steps:
             warmup_steps = self.cfg.warmup_steps
@@ -55,7 +57,8 @@ class LossOpacityRegularization(
         else:
             weight = max_weight
 
-        # return weight * torch.mean(torch.abs(gaussians.opacities))
-        zero_epsilon = 1.e-3
-        opacities = torch.clamp(gaussians.opacities, zero_epsilon, 1 - zero_epsilon)
-        return weight * torch.mean(torch.log(opacities) + torch.log(1 - opacities))
+        opacities = torch.clamp(gaussians.opacities, self.EPS, 1 - self.EPS)
+        mean_abs_opacity = torch.mean(torch.abs(opacities))
+        return weight * (
+            torch.mean(torch.log(opacities) + torch.log(1 - opacities)) + 2 * mean_abs_opacity
+        )

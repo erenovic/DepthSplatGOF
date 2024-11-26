@@ -126,9 +126,15 @@ class CameraDatasetDTUTest(CameraDataset):
             image_paths = sorted((scene_path / "image").glob("*.png"))
             images = self.convert_images(image_paths)
             extrinsics, intrinsics = self.convert_poses(scene_path, tuple(images.shape))
-            
-            context_indices = [0, 1, 2]
-            target_indices = [0, 1, 2]
+
+            context_indices, target_indices = self.view_sampler.sample(
+                scene_id_w_test_num,
+                extrinsics,
+                intrinsics,
+            )
+            context_indices = context_indices.tolist()
+            target_indices = target_indices.tolist()
+
             task_indices = [0, 1, 2]
             
             print(cyan(f"Context indices: {context_indices}"))

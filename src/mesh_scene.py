@@ -60,6 +60,7 @@ def merge_gaussians(cfg_dict: DictConfig):
             opacities=torch.empty(1, 0).to(device),
             scales=torch.empty(1, 0, 3).to(device),
             rotations=torch.empty(1, 0, 4).to(device),
+            probabilities=None,
             mask=None,
             filter_3D=None,
             view_ids=None

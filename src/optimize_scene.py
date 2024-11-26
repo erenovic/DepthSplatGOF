@@ -227,6 +227,7 @@ def optimize_scene(cfg_dict: DictConfig):
             optimized_gaussians.get_opacity_with_3D_filter[..., 0].unsqueeze(0),
             optimized_gaussians.get_scaling_with_3D_filter.unsqueeze(0),
             optimized_gaussians.get_rotation.unsqueeze(0),
+            probabilities=None,
             mask=None,
             filter_3D=optimized_gaussians.filter_3D[..., 0].unsqueeze(0),
             view_ids=None

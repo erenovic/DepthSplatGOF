@@ -33,6 +33,7 @@ class Gaussians:
     opacities: Float[Tensor, "batch gaussian"]
     scales: Float[Tensor, "batch gaussian 3"]
     rotations: Float[Tensor, "batch gaussian 4"]
+    probabilities: Float[Tensor, "batch gaussian distr"] | None
     mask: Bool[Tensor, "batch gaussian"] | None
     filter_3D: Float[Tensor, "batch gaussian"] | None
     view_ids: UInt16[Tensor, "batch gaussian"] | None
@@ -192,6 +193,7 @@ class Gaussians:
             opacities=opacities.unsqueeze(0),
             scales=scales.unsqueeze(0),
             rotations=rots.unsqueeze(0),
+            probabilities=None,
             filter_3D=filter_3D,
             mask=None,
             view_ids=None
@@ -245,6 +247,7 @@ class Gaussians:
             opacities=self.opacities[:, indices],
             scales=self.scales[:, indices],
             rotations=self.rotations[:, indices],
+            probabilities=None,
             mask=None,
             filter_3D=None,
             view_ids=None

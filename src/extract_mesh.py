@@ -45,6 +45,15 @@ def plot_opacity_histogram(opacities: np.ndarray, save_dir: Path):
     plt.close()
 
 
+def plot_scales_norm_histogram(scale_norms: np.ndarray, save_dir: Path):
+    plt.hist(scale_norms, bins=100)
+    plt.xlabel("Scale Norm")
+    plt.ylabel("Frequency")
+    plt.title("Histogram of Scale Norms")
+    plt.savefig(save_dir / "scale_norm_histogram.png")
+    plt.close()
+
+
 def save_model_depth_and_normal(
     decoder: DecoderSplattingCUDA,
     visualization_dump: Dict, 
@@ -237,18 +246,26 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         # gaussians.scales = filtered_scales
 
         ######## Subsample the gaussians ############
+        indices = (gaussians.opacities > -1.0).flatten()
         # Get indices of Gaussians which are in the largest 0.8 percentile of opacities
-        indices = torch.argsort(gaussians.opacities, descending=True, dim=1).flatten()
-        indices = indices[:int(1.0 * len(gaussians))]
+        # indices = torch.argsort(gaussians.opacities, descending=True, dim=1).flatten()
+        # indices = indices[:int(1.0 * len(gaussians))]
         
         print(f"Number of Gaussians before subsampling: {len(gaussians)}")
         gaussians = gaussians.subsample(indices)
         print(f"Number of Gaussians after subsampling: {len(gaussians)}")
 
-        plot_opacity_histogram(
-            gaussians.opacities.cpu().numpy().flatten(),
-            save_dir
-        )
+        opacities = gaussians.opacities.cpu().numpy().flatten()
+        plot_opacity_histogram(opacities, save_dir)
+        min_opacity = opacities.min().item()
+        max_opacity = opacities.max().item()
+        mean_opacity = opacities.mean().item()
+
+        scale_norms = np.linalg.norm(gaussians.scales.cpu().numpy()[0], axis=1)
+        plot_scales_norm_histogram(scale_norms, save_dir)
+        min_scale = scale_norms.min().item()
+        max_scale = scale_norms.max().item()
+        mean_scale = scale_norms.mean().item()
 
         num_gaussians = (
             gaussians.mask.sum().item() if gaussians.mask is not None else len(gaussians)
@@ -315,6 +332,16 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
                 "ssim": ssim if cfg.meshing.model_path else None,
                 "lpips": lpips if cfg.meshing.model_path else None
             },
+            "opacity_stats": {
+                "min": min_opacity,
+                "max": max_opacity,
+                "mean": mean_opacity
+            },
+            "scale_stats": {
+                "min": min_scale,
+                "max": max_scale,
+                "mean": mean_scale
+            },
             "encoder_time": encoder_time,
             "mesh_time": mesh_time,
             "gpu_model": gpu_model,
@@ -330,7 +357,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         # Empty cache at the end of each scene reconstruction
         torch.cuda.empty_cache()
         
-        # breakpoint()
+        breakpoint()
     
     with open(root_save_dir / "visual_results.json", "w") as f:
         result_dict["psnr"] /= result_dict["n_frames"]

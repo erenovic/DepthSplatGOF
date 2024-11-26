@@ -1,0 +1,50 @@
+{
+    "Caterpillar_00": [
+        {
+            "context": [4, 13], 
+            "target": [6, 8, 11]
+        }
+    ],
+    "Caterpillar_01": [
+        {
+            "context": [16, 27], 
+            "target": [18, 21, 25]
+        }
+    ],
+    "Caterpillar_02": [
+        {
+            "context": [45, 54], 
+            "target": [47, 49, 52]
+        }
+    ],
+    "Caterpillar_03": [
+        {
+            "context": [61, 74], 
+            "target": [63, 66, 70]
+        }
+    ],
+    "Caterpillar_04": [
+        {
+            "context": [78, 85], 
+            "target": [80, 82, 84]
+        }
+    ],
+    "Caterpillar_05": [
+        {
+            "context": [90, 99], 
+            "target": [92, 94, 97]
+        }
+    ],
+    "Caterpillar_06": [
+        {
+            "context": [104, 114], 
+            "target": [106, 109, 112]
+        }
+    ],
+    "Caterpillar_07": [
+        {
+            "context": [116, 127], 
+            "target": [118, 121, 125]
+        }
+    ]
+}

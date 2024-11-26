@@ -45,6 +45,19 @@ class GaussianAdapter(nn.Module):
         for degree in range(1, self.cfg.sh_degree + 1):
             self.sh_mask[degree**2 : (degree + 1) ** 2] = 0.1 * 0.25**degree
 
+    def get_scale_multiplier(
+        self,
+        intrinsics: Float[Tensor, "*#batch 3 3"],
+        pixel_size: Float[Tensor, "*#batch 2"],
+        multiplier: float = 0.1,
+    ) -> Float[Tensor, " *batch"]:
+        xy_multipliers = multiplier * einsum(
+            intrinsics[..., :2, :2].inverse(),
+            pixel_size,
+            "... i j, j -> ... i",
+        )
+        return xy_multipliers.sum(dim=-1)
+
     def forward(
         self,
         extrinsics: Float[Tensor, "*#batch 4 4"],
@@ -62,7 +75,16 @@ class GaussianAdapter(nn.Module):
 
         assert input_images is not None
 
-        scales = torch.clamp(torch.exp(scales - 4), max=self.cfg.gaussian_scale_max)
+        # scales = torch.clamp(torch.exp(scales - 4), max=self.cfg.gaussian_scale_max)
+        # Map scale features to valid scale range.
+        scale_min = self.cfg.gaussian_scale_min
+        scale_max = self.cfg.gaussian_scale_max
+        scales = scale_min + (scale_max - scale_min) * scales.sigmoid()
+        h, w = image_shape
+        pixel_size = 1 / torch.tensor((w, h), dtype=torch.float32, device=extrinsics.device)
+        # pixel_size = 1 / torch.tensor((256, 256), dtype=torch.float32, device=extrinsics.device)
+        multiplier = self.get_scale_multiplier(intrinsics, pixel_size)
+        scales = scales * depths[..., None] * multiplier[..., None]
 
         # Normalize the quaternion features to yield a valid quaternion.
         rotations = rotations / (rotations.norm(dim=-1, keepdim=True) + eps)

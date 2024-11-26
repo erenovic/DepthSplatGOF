@@ -54,7 +54,7 @@ def render_cuda(
     gaussian_covariances: Float[Tensor, "batch gaussian 3 3"],
     gaussian_sh_coefficients: Float[Tensor, "batch gaussian 3 d_sh"],
     gaussian_opacities: Float[Tensor, "batch gaussian"],
-    scale_invariant: bool = True,
+    scale_invariant: bool,
     use_sh: bool = True,
 ) -> Float[Tensor, "batch 3 height width"]:
     assert use_sh or gaussian_sh_coefficients.shape[-1] == 1
@@ -231,7 +231,7 @@ def render_depth_cuda(
     gaussian_means: Float[Tensor, "batch gaussian 3"],
     gaussian_covariances: Float[Tensor, "batch gaussian 3 3"],
     gaussian_opacities: Float[Tensor, "batch gaussian"],
-    scale_invariant: bool = True,
+    scale_invariant: bool,
     mode: DepthRenderingMode = "depth",
 ) -> Float[Tensor, "batch height width"]:
     # Specify colors according to Gaussian depths.

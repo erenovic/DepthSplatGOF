@@ -1,5 +1,5 @@
 depth_normal_consistency:
-  weight: 0.01
-  apply_after_step: 100000
-  warmup_steps: 50000
-  has_weight_schedule: true
+  weight: 0.005
+  apply_after_step: 50000
+  warmup_steps: -1
+  has_weight_schedule: false

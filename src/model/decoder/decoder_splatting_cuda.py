@@ -13,11 +13,13 @@ from .cuda_splatting import DepthRenderingMode, render_cuda, render_depth_cuda
 from .decoder import Decoder, DecoderOutput
 
 from .gof_render import render
+from src.dataset.camera import Camera
 
 
 @dataclass
 class DecoderSplattingCUDACfg:
     name: Literal["splatting_cuda"]
+    scale_invariant: bool
 
 
 class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
@@ -44,7 +46,6 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
         far: Float[Tensor, "batch view"],
         image_shape: tuple[int, int],
         depth_mode: DepthRenderingMode | None = None,
-        scale_invariant: bool = True,
     ) -> DecoderOutput:
         b, v, _, _ = extrinsics.shape
         # color = render_cuda(
@@ -75,7 +76,7 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
             repeat(gaussians.harmonics, "b g c d -> (b v) g c d", v=v),
             repeat(gaussians.opacities, "b g -> (b v) g", v=v),
             repeat(gaussians.mask, "b g -> (b v) g", v=v) if gaussians.mask is not None else None,
-            scale_invariant=scale_invariant,
+            scale_invariant=self.cfg.scale_invariant,
             use_sh=True,
             kernel_size=0.0,
             subpixel_offset=None,
@@ -118,3 +119,21 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
             mode=mode,
         )
         return rearrange(result, "(b v) h w -> b v h w", b=b, v=v)
+
+    def render_from_cameras(self, gaussians: Gaussians, cameras: list[Camera]) -> DecoderOutput:
+        extrinsics = torch.stack([camera.extrinsics for camera in cameras]).unsqueeze(0)
+        intrinsics = torch.stack([camera.intrinsics for camera in cameras]).unsqueeze(0)
+        nears = torch.stack([camera.znear for camera in cameras]).transpose(0, 1)
+        fars = torch.stack([camera.zfar for camera in cameras]).transpose(0, 1)
+
+        h, w = cameras[0].image_height, cameras[0].image_width
+
+        decoder_output = self.forward(
+            gaussians=gaussians,
+            extrinsics=extrinsics,
+            intrinsics=intrinsics,
+            near=nears, far=fars,
+            image_shape=(h, w),
+            depth_mode=None
+        )
+        return decoder_output

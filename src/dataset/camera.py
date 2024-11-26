@@ -2,21 +2,16 @@
 import torch
 import torch.nn as nn
 import numpy as np
-from einops import rearrange, repeat
+from einops import rearrange
 from jaxtyping import Float
 from torch import Tensor
 from pathlib import Path
-from omegaconf import DictConfig
-from colorama import Fore
+import os
+import json
 
 from src.geometry.projection import get_fov, get_projection_matrix
-
 from src.visualization.camera_trajectory.wobble import generate_wobble_transformation
 from src.visualization.camera_trajectory.interpolation import interpolate_extrinsics, interpolate_intrinsics
-
-
-def cyan(text: str) -> str:
-    return f"{Fore.CYAN}{text}{Fore.RESET}"
 
 
 class Camera(nn.Module):
@@ -44,17 +39,19 @@ class Camera(nn.Module):
             extrinsics: Float[Tensor, "4 4"], 
             intrinsics: Float[Tensor, "3 3"], 
             image: Float[Tensor, "3 h w"],
+            raw_image_shape: tuple[int, int],
             image_name: str, 
             uid: int, 
             near: Float[Tensor, "1"],
             far: Float[Tensor, "1"],
             data_device: torch.device,
-            gt_alpha_mask: Float[Tensor, "h w"] | None = None,
+            gt_alpha_mask: Float[Tensor, "1 h w"] | None = None,
             trans=np.array([0.0, 0.0, 0.0]), 
             scale=1.0
         ):
         super(Camera, self).__init__()
 
+        self.idx = -1
         self.uid = uid
         self.colmap_id = colmap_id
         self.image_name = image_name
@@ -68,6 +65,8 @@ class Camera(nn.Module):
             print(e)
             print(f"[Warning] Custom device {data_device} failed, fallback to default cuda device" )
             self.data_device = torch.device("cuda")
+
+        self.raw_image_shape = raw_image_shape
 
         self.original_image = image.clamp(0.0, 1.0)
         self.image_width = self.original_image.shape[2]
@@ -101,6 +100,59 @@ class Camera(nn.Module):
         self.world_view_transform = view_matrix
         self.full_proj_transform = full_projection
 
+    def save(self, save_dir: Path):
+        cam_dir = save_dir / self.image_name
+        os.makedirs(cam_dir, exist_ok=True)
+
+        torch.save(self.extrinsics, cam_dir / "extrinsics.pt")
+        torch.save(self.intrinsics, cam_dir / "intrinsics.pt")
+        torch.save(self.original_image, cam_dir / "image.pt")
+
+        if self.gt_alpha_mask is not None:
+            torch.save(self.gt_alpha_mask, cam_dir / "gt_alpha_mask.pt")
+
+        with open(cam_dir / "cam_info.json", "w") as f:
+            json.dump(
+                {
+                    "colmap_id": self.colmap_id,
+                    "image_name": self.image_name,
+                    "uid": self.uid,
+                    "raw_image_shape": self.raw_image_shape,
+                    "near": self.znear.item(),
+                    "far": self.zfar.item()
+                },
+                f,
+                indent=4,
+            )
+
+    @classmethod
+    def load_camera(cls, cam_dir: Path, data_device: torch.device):
+        extrinsics = torch.load(cam_dir / "extrinsics.pt")
+        intrinsics = torch.load(cam_dir / "intrinsics.pt")
+        image = torch.load(cam_dir / "image.pt")
+
+        if (cam_dir / "gt_alpha_mask.pt").exists():
+            gt_alpha_mask = torch.load(cam_dir / "gt_alpha_mask.pt")
+        else:
+            gt_alpha_mask = None
+
+        with open(cam_dir / "cam_info.json", "r") as f:
+            cam_info = json.load(f)
+
+        return cls(
+            colmap_id=cam_info["colmap_id"],
+            extrinsics=extrinsics.to(data_device),
+            intrinsics=intrinsics.to(data_device),
+            image=image.to(data_device),
+            gt_alpha_mask=gt_alpha_mask.to(data_device) if gt_alpha_mask is not None else None,
+            raw_image_shape=tuple(cam_info["raw_image_shape"]),
+            image_name=cam_info["image_name"],
+            uid=cam_info["uid"],
+            near=torch.Tensor([cam_info["near"]]).to(data_device),
+            far=torch.Tensor([cam_info["far"]]).to(data_device),
+            data_device=data_device,
+        ).to(data_device)
+
 
 def generate_cam_params_for_wobble(t: Tensor, cam_a: Camera, cam_b: Camera):
     origin_a = cam_a.extrinsics[:3, 3]
@@ -130,6 +182,7 @@ def generate_cam_params_for_wobble(t: Tensor, cam_a: Camera, cam_b: Camera):
         t=(t - 2),
     )
     return extrinsics @ tf, intrinsics
+
 
 def get_intermediate_cameras(cam_a: Camera, cam_b: Camera, num_frames: int = 150, smooth: bool = False):
     t = torch.linspace(0, 1, num_frames, dtype=torch.float32, device=cam_a.data_device)
@@ -186,6 +239,7 @@ def patch_shim(cams: list[Camera], patch_size: int) -> list[Camera]:
                 near=cam.znear,
                 far=cam.zfar,
                 data_device=cam.data_device,
+                raw_image_shape=cam.raw_image_shape,
                 image=new_original_image,
                 extrinsics=cam.extrinsics,
                 intrinsics=new_intrinsics,
@@ -196,3 +250,79 @@ def patch_shim(cams: list[Camera], patch_size: int) -> list[Camera]:
     return new_cams
 
 
+def calculate_cameras_extent(cam_centers: Tensor):
+    avg_cam_center = cam_centers.mean(dim=0, keepdim=True)
+    dist = torch.norm(cam_centers - avg_cam_center, dim=-1, keepdim=True)
+    diagonal = dist.max()
+
+    center = avg_cam_center.flatten()
+    radius = diagonal * 1.1
+
+    translate = -center
+    return translate, radius.item()
+        
+
+def save_cameras(cameras: list[Camera], save_dir: Path):
+    os.makedirs(save_dir, exist_ok=True)
+
+    extrinsics = torch.stack([cam.extrinsics for cam in cameras])
+    intrinsics = torch.stack([cam.intrinsics for cam in cameras])
+    images = torch.stack([cam.original_image for cam in cameras])
+
+    torch.save(extrinsics, save_dir / "extrinsics.pt")
+    torch.save(intrinsics, save_dir / "intrinsics.pt")
+    torch.save(images, save_dir / "images.pt")
+    
+    if cameras[0].gt_alpha_mask is not None:
+        gt_alpha_masks = torch.stack([cam.gt_alpha_mask for cam in cameras])
+        torch.save(gt_alpha_masks, save_dir / "gt_alpha_masks.pt")
+
+    with open(save_dir / "cam_info.json", "w") as f:
+        json.dump(
+            {
+                "num_cameras": len(cameras),
+                "image_shape": [(cam.image_height, cam.image_width) for cam in cameras],
+                "znear": [cam.znear.item() for cam in cameras],
+                "zfar": [cam.zfar.item() for cam in cameras],
+                "uids": [cam.uid for cam in cameras],
+                "colmap_ids": [cam.colmap_id for cam in cameras],
+                "raw_image_shapes": [cam.raw_image_shape for cam in cameras],
+            },
+            f,
+            indent=4,
+        )
+
+def load_cameras(cam_dir: Path, device: torch.device) -> list[Camera]:
+    cameras = []
+
+    extrinsics = torch.load(cam_dir / "extrinsics.pt")
+    intrinsics = torch.load(cam_dir / "intrinsics.pt")
+    images = torch.load(cam_dir / "images.pt")
+
+    if (cam_dir / "gt_alpha_masks.pt").exists():
+        gt_alpha_masks = torch.load(cam_dir / "gt_alpha_masks.pt")
+    else:
+        gt_alpha_masks = [None] * len(images)
+
+    with open(cam_dir / "cam_info.json", "r") as f:
+        cam_info = json.load(f)
+
+    for idx in range(cam_info["num_cameras"]):
+        cameras.append(
+            Camera(
+                colmap_id=cam_info["colmap_ids"][idx],
+                image_name=f"image_{idx:04d}",
+                uid=cam_info["uids"][idx],
+                near=torch.Tensor([cam_info["znear"][idx]]).to(device),
+                far=torch.Tensor([cam_info["zfar"][idx]]).to(device),
+                data_device=device,
+                image=images[idx].to(device),
+                extrinsics=extrinsics[idx].to(device),
+                intrinsics=intrinsics[idx].to(device),
+                raw_image_shape=tuple(cam_info["raw_image_shapes"][idx]),
+                gt_alpha_mask=gt_alpha_masks[idx].to(device) if gt_alpha_masks[idx] is not None else None
+            )
+        )
+    
+    return cameras
+    

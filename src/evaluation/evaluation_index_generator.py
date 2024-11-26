@@ -28,8 +28,8 @@ class EvaluationIndexGeneratorCfg:
 
 @dataclass
 class IndexEntry:
-    context: tuple[int, ...]
-    target: tuple[int, ...]
+    context: tuple[int | str, ...]
+    target: tuple[int | str, ...]
 
 
 class EvaluationIndexGenerator(LightningModule):

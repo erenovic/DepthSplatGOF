@@ -1,13 +1,10 @@
 from dataclasses import dataclass
 
 import torch
-from einops import rearrange
 from jaxtyping import Float
-from lpips import LPIPS
 from torch import Tensor
 
 from ..dataset.types import BatchedExample
-from ..misc.nn_module_tools import convert_to_buffer
 from ..model.decoder.decoder import DecoderOutput
 from ..model.types import Gaussians
 from .loss import Loss
@@ -19,6 +16,7 @@ class LossDepthDistortionCfg:
     apply_after_step: int
     warmup_steps: int
     has_weight_schedule: bool
+    
     
 @dataclass
 class LossDepthDistortionCfgWrapper:

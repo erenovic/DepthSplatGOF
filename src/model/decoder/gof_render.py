@@ -15,6 +15,7 @@ from math import isqrt
 from diff_gaussian_rasterization import GaussianRasterizationSettings, GaussianRasterizer
 from einops import rearrange
 from jaxtyping import Float, Bool
+from typing import Dict
 from torch import Tensor
 
 from src.geometry.projection import get_fov, get_projection_matrix
@@ -34,12 +35,13 @@ def render(
     gaussian_rotation: Float[Tensor, "batch gaussian 4"],
     gaussian_sh_coefficients: Float[Tensor, "batch gaussian 3 d_sh"],
     gaussian_opacities: Float[Tensor, "batch gaussian"],
-    gaussian_mask: Bool[Tensor, "batch gaussian"] | None = None,
-    scale_invariant: bool = True,
+    gaussian_mask: Bool[Tensor, "batch gaussian"] | None,
+    scale_invariant: bool,
     use_sh: bool = True,
     subpixel_offset: bool = None,
     kernel_size: float = 0.0,
-):
+    return_stats: bool = False,
+) -> Tensor | Dict:
     """
     Render the scene. 
     
@@ -75,6 +77,9 @@ def render(
     full_projection = view_matrix @ projection_matrix
 
     all_renderings = []
+    # all_mean_gradients = torch.zeros_like(
+    #     gaussian_means, requires_grad=True, device=gaussian_means.device
+    # ) + 0
 
     for i in range(b):
 
@@ -95,10 +100,11 @@ def render(
             opacities = gaussian_opacities[i]
 
         # Set up a tensor for the gradients of the screen-space means.
-        mean_gradients = torch.zeros_like(means, requires_grad=True)
+        mean_gradients = torch.zeros_like(means, requires_grad=True, device=means.device) + 0
         try:
             mean_gradients.retain_grad()
         except Exception:
+            # print("Could not retain grad for mean_gradients")
             pass
 
         if subpixel_offset is None:
@@ -109,7 +115,7 @@ def render(
             image_width=w,
             tanfovx=tan_fov_x[i].item(),
             tanfovy=tan_fov_y[i].item(),
-            near=near[i].item(), far=far[i].item(),
+            near=0.2, far=far[i].item(),
             kernel_size=kernel_size,
             subpixel_offset=subpixel_offset,
             bg=background_color[i],
@@ -129,7 +135,7 @@ def render(
         # scales = pc.get_scaling_with_3D_filter
 
         # Rasterize visible Gaussians to image, obtain their radii (on screen). 
-        rendered_image, _ = rasterizer(
+        rendered_image, radii = rasterizer(
             means3D=means,
             means2D=mean_gradients,
             shs=sh_coefficients,
@@ -142,9 +148,20 @@ def render(
         )
         
         all_renderings.append(rendered_image)
+        # all_mean_gradients[i] = mean_gradients
 
     # Those Gaussians that were frustum culled or had a radius of 0 were not visible.
     # They will be excluded from value updates used in the splitting criteria.
+
+    if return_stats:
+        return {
+            "render": torch.stack(all_renderings),
+            "viewspace_points": mean_gradients,
+            # "viewspace_points_all": all_mean_gradients,
+            "visibility_filter": radii > 0,
+            "radii": radii
+        }
+    
     return torch.stack(all_renderings)
 
 
@@ -153,7 +170,7 @@ def integrate(
     view: Camera,
     gaussians: Gaussians,
     background_color: Float[Tensor, "3"],
-    scale_invariant: bool = True,
+    scale_invariant: bool,
     use_sh: bool = True,
     subpixel_offset: bool = None,
     kernel_size: float = 0.0,
@@ -232,7 +249,7 @@ def integrate(
         image_width=image_shape[1],
         tanfovx=tan_fov_x,
         tanfovy=tan_fov_y,
-        near=near, far=far,
+        near=0.2, far=far,
         kernel_size=kernel_size,
         subpixel_offset=subpixel_offset,
         bg=background_color,

@@ -9,6 +9,7 @@ from ..dataset.types import BatchedExample
 from ..model.decoder.decoder import DecoderOutput
 from ..model.types import Gaussians
 
+
 T_cfg = TypeVar("T_cfg")
 T_wrapper = TypeVar("T_wrapper")
 

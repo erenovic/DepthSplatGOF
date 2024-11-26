@@ -38,6 +38,47 @@ def _sqrt_positive_part(x: torch.Tensor) -> torch.Tensor:
     return ret
 
 
+# def get_view2gaussian(
+#     scales: Float[Tensor, "*batch 3"],
+#     rotation_matrix: Float[Tensor, "*batch 3 3"],
+#     means: Float[Tensor, "*batch 3"],
+#     viewmatrix: Float[Tensor, "*batch 4 4"],
+# ):
+#     N = means.shape[0]
+#     G2W = torch.zeros((N, 4, 4), device='cuda')
+#     G2W[:, :3, :3] = rotation_matrix # TODO check if we need to transpose here
+#     G2W[:, :3, 3] = means
+#     G2W[:, 3, 3] = 1.0
+#     G2W = G2W.transpose(2, 1).contiguous()  # transpose to match glm in CUDA code
+    
+#     viewmatrix = viewmatrix.transpose(0, 1)
+#     G2V = viewmatrix @ G2W
+    
+#     rotation_matrix = G2V[:, :3, :3]
+#     t = G2V[:, :3, 3]
+    
+#     t2 = torch.bmm(-rotation_matrix.transpose(1, 2), t[..., None])[..., 0]
+#     V2G = torch.zeros((N, 4, 4), device='cuda')
+#     V2G[:, :3, :3] = rotation_matrix.transpose(1, 2)
+#     V2G[:, :3, 3] = t2
+#     V2G[:, 3, 3] = 1.0
+    
+#     # transpose view2gaussian to match glm in CUDA code
+#     V2G = V2G.transpose(2, 1).contiguous()
+
+#     # precompute results to reduce computation and IO
+#     S_inv_square = 1.0 / (scales ** 2 + 1e-7)
+#     rotation_matrix = V2G[:, :3, :3].transpose(1, 2)
+#     t2 = V2G[:, 3:, :3]
+    
+#     C = torch.sum((t2 ** 2) * S_inv_square[:, None, :], dim=2)
+#     S_inv_square_R = S_inv_square[:, :, None] * rotation_matrix
+#     B = t2 @ S_inv_square_R
+#     Sigma = rotation_matrix.transpose(1, 2) @ S_inv_square_R
+#     merged = torch.cat([Sigma[:, :, 0], Sigma[:, 1:, 1], Sigma[:, 2:, 2], B.squeeze(), C], dim=1)
+    
+#     return merged
+
 # https://github.com/facebookresearch/pytorch3d/blob/main/pytorch3d/transforms/rotation_conversions.py
 def quaternion_to_matrix(
     quaternions: Float[Tensor, "*batch 4"],
@@ -133,11 +174,11 @@ def build_covariance(
     scale: Float[Tensor, "*#batch 3"],
     rotation_xyzw: Float[Tensor, "*#batch 4"],
 ) -> Float[Tensor, "*batch 3 3"]:
-    scale = scale.diag_embed()
+    _scale = scale.diag_embed()
     rotation = quaternion_to_matrix(rotation_xyzw)
     return (
         rotation
-        @ scale
-        @ rearrange(scale, "... i j -> ... j i")
+        @ _scale
+        @ rearrange(_scale, "... i j -> ... j i")
         @ rearrange(rotation, "... i j -> ... j i")
     )

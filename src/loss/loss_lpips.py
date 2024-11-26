@@ -4,6 +4,7 @@ import torch
 from einops import rearrange
 from jaxtyping import Float
 from lpips import LPIPS
+from torchmetrics.image.lpip import LearnedPerceptualImagePatchSimilarity
 from torch import Tensor
 
 from ..dataset.types import BatchedExample
@@ -25,12 +26,14 @@ class LossLpipsCfgWrapper:
 
 
 class LossLpips(Loss[LossLpipsCfg, LossLpipsCfgWrapper]):
-    lpips: LPIPS
+    # lpips: LPIPS
+    lpips: LearnedPerceptualImagePatchSimilarity
 
     def __init__(self, cfg: LossLpipsCfgWrapper) -> None:
         super().__init__(cfg)
 
-        self.lpips = LPIPS(net="vgg")
+        # self.lpips = LPIPS(net="vgg")
+        self.lpips = LearnedPerceptualImagePatchSimilarity(net_type="vgg", normalize=True)
         convert_to_buffer(self.lpips, persistent=False)
 
     def forward(
@@ -39,8 +42,7 @@ class LossLpips(Loss[LossLpipsCfg, LossLpipsCfgWrapper]):
         batch: BatchedExample,
         gaussians: Gaussians,
         global_step: int,
-        valid_depth_mask: Tensor | None,
-        num_gaussians_level: int = 0,
+        valid_depth_mask: Tensor | None
     ) -> Float[Tensor, ""]:
         image = batch["target"]["image"]
 
@@ -53,8 +55,8 @@ class LossLpips(Loss[LossLpipsCfg, LossLpipsCfgWrapper]):
             image[valid_depth_mask] = 0
 
         loss = self.lpips.forward(
-            rearrange(prediction.color, "b v c h w -> (b v) c h w"),
+            rearrange(prediction.color, "b v c h w -> (b v) c h w").clamp(0, 1),
             rearrange(image, "b v c h w -> (b v) c h w"),
-            normalize=True,
+            # normalize=True,
         )
         return self.cfg.weight * loss.mean()

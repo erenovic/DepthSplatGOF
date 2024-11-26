@@ -26,6 +26,7 @@ with install_import_hook(
     ("beartype", "beartype"),
 ):
     from src.config import load_typed_root_config
+    from src.logging import cyan
     from src.dataset.data_module import DataModule
     from src.global_cfg import set_cfg
     from src.loss import get_losses
@@ -36,10 +37,6 @@ with install_import_hook(
     from src.model.decoder import get_decoder
     from src.model.encoder import get_encoder
     from src.model.model_wrapper import ModelWrapper
-
-
-def cyan(text: str) -> str:
-    return f"{Fore.CYAN}{text}{Fore.RESET}"
 
 
 @hydra.main(

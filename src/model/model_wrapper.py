@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Optional, Protocol, runtime_checkable
 
@@ -44,11 +44,11 @@ from ..visualization.layout import add_border, hcat, vcat
 from ..visualization.validation_in_3d import render_cameras, render_projections
 from .decoder.decoder import Decoder, DepthRenderingMode, DecoderOutput
 from .encoder import Encoder
+from .types import Gaussians
 from .encoder.visualization.encoder_visualizer import EncoderVisualizer
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
-# from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
 
 
 @dataclass
@@ -144,7 +144,7 @@ class ModelWrapper(LightningModule):
         self.encoder_visualizer = encoder_visualizer
         self.decoder = decoder
         self.data_shim = get_data_shim(self.encoder)
-        self.losses = nn.ModuleList(losses)
+        self.losses = nn.ModuleDict({losses[i].name: losses[i] for i in range(len(losses))})
 
         # This is used for testing.
         self.benchmarker = Benchmarker()
@@ -153,6 +153,9 @@ class ModelWrapper(LightningModule):
         if self.test_cfg.compute_scores:
             self.test_step_outputs = {}
             self.time_skip_steps_dict = {"encoder": 0, "decoder": 0}
+
+        # if isinstance(self.logger, WandbLogger):
+        #     self.logger.watch(self.encoder, log="gradients", log_freq=100)
 
     def training_step(self, batch, batch_idx):
         batch: BatchedExample = self.data_shim(batch)
@@ -167,10 +170,17 @@ class ModelWrapper(LightningModule):
             pred_depths = gaussians["depths"]
             gaussians = gaussians["gaussians"]
 
-        supervise_intermediate_depth = False
+        batch_size = batch["target"]["extrinsics"].size(0)
+        supervise_intermediate_depth = gaussians.means.size(0) != batch_size
 
-        if gaussians.means.size(0) != batch["target"]["extrinsics"].size(0):
-            supervise_intermediate_depth = True
+        if "depth_predictor_teacher" in self.losses:
+            teacher_depth_preds = self.losses["depth_predictor_teacher"].run_teacher(
+                batch, supervise_intermediate_depth
+            )
+            teacher_depth_preds_intermediate = teacher_depth_preds[:-batch_size]
+            teacher_depth_preds = teacher_depth_preds[-batch_size:]
+
+        if supervise_intermediate_depth:
             assert gaussians.means.size(0) % batch["target"]["extrinsics"].size(0) == 0
             num_depths = gaussians.means.size(0) // batch["target"]["extrinsics"].size(
                 0
@@ -194,9 +204,10 @@ class ModelWrapper(LightningModule):
                 (h, w),
                 depth_mode=self.train_cfg.depth_mode,
             )
-            # split
-            batch_size = batch["target"]["extrinsics"].size(0)
-            # order: intermediate depth, final depth
+
+            # split order: intermediate depth, final depth
+            pred_depths_intermediate = pred_depths[:-batch_size]
+
             output_intermediate = DecoderOutput(
                 color=output_all.color[:-batch_size],
                 depth=(
@@ -220,6 +231,9 @@ class ModelWrapper(LightningModule):
                     else None
                 ),
             )
+
+            pred_depths = pred_depths[-batch_size:]
+
             output = DecoderOutput(
                 color=output_all.color[-batch_size:],
                 depth=(
@@ -269,9 +283,9 @@ class ModelWrapper(LightningModule):
 
         valid_depth_mask = None
 
-        for loss_fn in self.losses:
+        for _, loss_fn in self.losses.items():
             if loss_fn.name == "mse":
-                loss = loss_fn.forward(
+                loss: Tensor = loss_fn.forward(
                     output,
                     batch,
                     gaussians,
@@ -280,8 +294,37 @@ class ModelWrapper(LightningModule):
                     clamp_large_error=self.train_cfg.train_ignore_large_loss,
                     valid_depth_mask=valid_depth_mask,
                 )
+            elif loss_fn.name == "depth_predictor_teacher":
+                loss: Tensor = loss_fn.forward(
+                    output,
+                    pred_depths,
+                    batch,
+                    teacher_depth_preds,
+                    gaussians,
+                    self.global_step,
+                    valid_depth_mask=valid_depth_mask,
+                )
+            elif loss_fn.name == "depth_normal_consistency":
+                loss: Tensor = loss_fn.forward(
+                    output,
+                    pred_depths,
+                    batch,
+                    gaussians,
+                    self.global_step,
+                    scale_invariant=self.decoder.cfg.scale_invariant,
+                    valid_depth_mask=valid_depth_mask,
+                )
+            elif loss_fn.name == "smoothness":
+                loss: Tensor = loss_fn.forward(
+                    output,
+                    pred_depths,
+                    batch,
+                    gaussians,
+                    self.global_step,
+                    valid_depth_mask=valid_depth_mask,
+                )
             else:
-                loss = loss_fn.forward(
+                loss: Tensor = loss_fn.forward(
                     output,
                     batch,
                     gaussians,
@@ -291,14 +334,20 @@ class ModelWrapper(LightningModule):
             self.log(f"loss/{loss_fn.name}", loss)
             total_loss = total_loss + loss
 
+            # if (batch_idx % self.train_cfg.print_log_every_n_steps == 0) and loss.requires_grad:
+            #     self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
+
         # color loss on intermediate output
         if supervise_intermediate_depth:
-            for loss_fn in self.losses:
+            for _, loss_fn in self.losses.items():
                 if output_intermediate.color.size(0) != batch_size:
                     assert output_intermediate.color.size(0) % batch_size == 0
                     num_intermediate = output_intermediate.color.size(0) // batch_size
                     intermediate_loss = 0
                     for i in range(num_intermediate):
+                        curr_pred_depths_intermediate = pred_depths_intermediate[
+                            (batch_size * i) : (batch_size * (i + 1))
+                        ]
                         curr_output = DecoderOutput(
                             color=output_intermediate.color[
                                 (batch_size * i) : (batch_size * (i + 1))
@@ -325,6 +374,38 @@ class ModelWrapper(LightningModule):
                                 clamp_large_error=self.train_cfg.train_ignore_large_loss,
                                 valid_depth_mask=valid_depth_mask,
                             )
+                        elif loss_fn.name == "depth_predictor_teacher":
+                            curr_teacher_pred_depths_intermediate = teacher_depth_preds_intermediate[
+                                (batch_size * i) : (batch_size * (i + 1))
+                            ]
+                            loss: Tensor = loss_fn.forward(
+                                output,
+                                curr_pred_depths_intermediate,
+                                batch,
+                                curr_teacher_pred_depths_intermediate,
+                                gaussians,
+                                self.global_step,
+                                valid_depth_mask=valid_depth_mask,
+                            )
+                        elif loss_fn.name == "depth_normal_consistency":
+                            loss: Tensor = loss_fn.forward(
+                                curr_output,
+                                curr_pred_depths_intermediate,
+                                batch,
+                                gaussians,
+                                self.global_step,
+                                scale_invariant=self.decoder.cfg.scale_invariant,
+                                valid_depth_mask=valid_depth_mask,
+                            )
+                        elif loss_fn.name == "smoothness":
+                            loss: Tensor = loss_fn.forward(
+                                curr_output,
+                                curr_pred_depths_intermediate,
+                                batch,
+                                gaussians,
+                                self.global_step,
+                                valid_depth_mask=valid_depth_mask,
+                            )
                         else:
                             loss = loss_fn.forward(
                                 curr_output,
@@ -349,6 +430,35 @@ class ModelWrapper(LightningModule):
                             clamp_large_error=self.train_cfg.train_ignore_large_loss,
                             valid_depth_mask=valid_depth_mask,
                         )
+                    elif loss_fn.name == "depth_predictor_teacher":
+                        loss: Tensor = loss_fn.forward(
+                            output,
+                            pred_depths_intermediate,
+                            batch,
+                            teacher_depth_preds_intermediate,
+                            gaussians,
+                            self.global_step,
+                            valid_depth_mask=valid_depth_mask,
+                        )
+                    elif loss_fn.name == "depth_normal_consistency":
+                        loss: Tensor = loss_fn.forward(
+                            output_intermediate,
+                            pred_depths_intermediate,
+                            batch,
+                            gaussians,
+                            self.global_step,
+                            scale_invariant=self.decoder.cfg.scale_invariant,
+                            valid_depth_mask=valid_depth_mask,
+                        )
+                    elif loss_fn.name == "smoothness":
+                        loss: Tensor = loss_fn.forward(
+                            output_intermediate,
+                            pred_depths_intermediate,
+                            batch,
+                            gaussians,
+                            self.global_step,
+                            valid_depth_mask=valid_depth_mask,
+                        )
                     else:
                         loss = loss_fn.forward(
                             output_intermediate,
@@ -358,7 +468,7 @@ class ModelWrapper(LightningModule):
                             valid_depth_mask=valid_depth_mask,
                         )
                     self.log(f"loss/{loss_fn.name}_intermediate", loss)
-                    total_loss = (
+                    total_loss: Tensor = (
                         total_loss + self.train_cfg.intermediate_loss_weight * loss
                     )
 
@@ -380,14 +490,37 @@ class ModelWrapper(LightningModule):
         self.log("info/far", batch["context"]["far"].detach().cpu().numpy().mean())
         self.log("info/global_step", self.global_step)  # hack for ckpt monitor
 
+        self.log("info/gaussian_min_scale_norm", gaussians.scales.norm(dim=-1).min())
+        self.log("info/gaussian_max_scale_norm", gaussians.scales.norm(dim=-1).max())
+
         # Tell the data loader processes about the current step.
         if self.step_tracker is not None:
             self.step_tracker.set_step(self.global_step)
 
-        if self.global_step == 5 and self.global_rank == 0:
-            os.system("nvidia-smi")
+        # if self.global_step == 5 and self.global_rank == 0:
+        #     os.system("nvidia-smi")
 
         return total_loss
+   
+    # def on_after_backward(self) -> None:
+    #     valid_gradients = True
+    #     invalid_grads = []
+    #     for name, param in self.named_parameters():
+    #         if param.grad is not None:
+    #             valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
+    #             if not valid_gradients:
+    #                 print(name)
+
+    #     if not valid_gradients:
+    #         print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
+    #         # Access logger and print all separate losses)
+    #         print(self._trainer._results["training_step.loss/mse"])
+    #         print(self._trainer._results["training_step.loss/lpips"])
+    #         # print(self._trainer._results["training_step.loss/depth_distortion"])
+    #         print(self._trainer._results["training_step.loss/depth_normal_consistency"])
+    #         # print(self._trainer._results["training_step.loss/smoothness"])
+
+    #         self.zero_grad()
 
     def test_step(self, batch, batch_idx):
         batch: BatchedExample = self.data_shim(batch)
@@ -655,6 +788,36 @@ class ModelWrapper(LightningModule):
                 depth_gt = batch["context"]["depth"]  # [B, V, H, W]
             gaussians_softmax = gaussians_softmax["gaussians"]
 
+        if "depth_predictor_teacher" in self.losses:
+            teacher_depth_preds = self.losses["depth_predictor_teacher"].run_teacher(
+                batch, False
+            )
+            inverse_teacher_depth_preds = 1.0 / teacher_depth_preds[0]
+
+            concat = []
+            for i in range(inverse_teacher_depth_preds.size(0)):
+                concat.append(inverse_teacher_depth_preds[i])
+
+            concat = torch.cat(concat, dim=1)  # [H, W*N]
+
+            depth_viz = viz_depth_tensor(concat.cpu().detach())  # [3, H, W*N]
+
+            # also concat images
+            input_images = batch["context"]["image"][0]  # [N, 3, H, W]
+            concat_img = [img for img in input_images]
+            concat_img = torch.cat(concat_img, dim=-1) * 255  # [3, H, W*N]
+
+            concat = torch.cat(
+                (concat_img.cpu().detach(), depth_viz), dim=1
+            )  # [3, H*2, W*N]
+
+            self.logger.log_image(
+                "teacher_depth",
+                [concat.permute(1, 2, 0).numpy().astype(np.uint8)],
+                step=self.global_step,
+                caption=batch["scene"],
+            )
+
         # viz depth
         if pred_depths is not None:
             # only visualize predicted depth
@@ -763,7 +926,7 @@ class ModelWrapper(LightningModule):
                 rearrange(batch['target']['intrinsics'], "b v i j -> (b v) i j"),
                 rearrange(batch['target']['near'], "b v -> (b v)"),
                 rearrange(batch['target']['far'], "b v -> (b v)"),
-                scale_invariant=True
+                scale_invariant=self.decoder.cfg.scale_invariant
             )
             depth_normal = (depth_normal + 1.) / 2.
 
@@ -787,7 +950,7 @@ class ModelWrapper(LightningModule):
                 )
                 self.logger.experiment.log(
                     {
-                        f"val/opacity_{tag}": wandb.Histogram(opacities)
+                        f"val/opacity_{tag}": wandb.Histogram(opacities, num_bins=100)
                     }
                 )
 
@@ -1163,7 +1326,8 @@ class ModelWrapper(LightningModule):
                     params.append(param)
                 else:
                     if ("regressor" in name) or ("upsampler" in name):
-                        params.append(param)
+                        # params.append(param)
+                        param.requires_grad = False
                     else:
                         param.requires_grad = False
 
@@ -1235,6 +1399,21 @@ class ModelWrapper(LightningModule):
                 "frequency": 1,
             },
         }
+
+    def log_gaussian_param_grads(self, loss_name: str, loss: Tensor, gaussians: Gaussians):
+        # Calculate the gradient of loss with respect to the variable
+        for field in fields(gaussians):
+            attribute_name = field.name
+            attribute = getattr(gaussians, attribute_name)
+
+            if attribute is not None:
+                grad_attribute = torch.autograd.grad(outputs=loss, inputs=attribute, retain_graph=True, allow_unused=True)[0]
+
+                if grad_attribute is not None:
+                    self.log(f"grad/{attribute_name}/{loss_name}/mean", torch.abs(grad_attribute).mean())
+                    self.log(f"grad/{attribute_name}/{loss_name}/max", torch.abs(grad_attribute).max())
+                    self.log(f"grad/{attribute_name}/{loss_name}/min", torch.abs(grad_attribute).min())
+
 
     # def mesh_step(self, batch, batch_idx):
     #     batch: BatchedExample = self.data_shim(batch)

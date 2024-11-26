@@ -3,13 +3,13 @@ from dataclasses import dataclass
 import torch
 from einops import rearrange, repeat
 from jaxtyping import Float
+from typing import Tuple
 from torch import Tensor
 
 from ..dataset.types import BatchedExample
 from ..model.decoder.decoder import DecoderOutput
 from ..model.types import Gaussians
 from .loss import Loss
-from src.geometry.projection import get_fov
 
 
 @dataclass
@@ -48,18 +48,11 @@ class LossDepthNormalConsistency(
             near = near * scale
             far = far * scale
         
-        fov_x, fov_y = get_fov(intrinsics).unbind(dim=-1)
         c2w = extrinsics
 
-        fx = W / (2 * (fov_x / 2.).tan())
-        fy = H / (2 * (fov_y / 2.).tan())
-
-        intrins = torch.zeros(B, 3, 3).to(depthmap.device)  # Initialize a tensor of shape (B, 3, 3)
-        intrins[:, 0, 0] = fx
-        intrins[:, 1, 1] = fy
-        intrins[:, 0, 2] = W / 2.
-        intrins[:, 1, 2] = H / 2.
-        intrins[:, 2, 2] = 1
+        unnormalized_intrinsics = intrinsics.clone()
+        unnormalized_intrinsics[:, 0] = unnormalized_intrinsics[:, 0] * W
+        unnormalized_intrinsics[:, 1] = unnormalized_intrinsics[:, 1] * H
         
         grid_x, grid_y = torch.meshgrid(
             torch.arange(W, device=depthmap.device).float() + 0.5, 
@@ -71,7 +64,7 @@ class LossDepthNormalConsistency(
         rays_d = torch.bmm(
             torch.bmm(
                 repeat(points, 'n d -> b n d', b=B), 
-                intrins.inverse().transpose(1, 2)
+                unnormalized_intrinsics.inverse().transpose(1, 2)
             ),
             c2w[:,:3,:3].transpose(1, 2)
         )
@@ -100,7 +93,7 @@ class LossDepthNormalConsistency(
         near: Float[Tensor, "batch"],
         far: Float[Tensor, "batch"],
         scale_invariant: bool
-    ):
+    ) -> Tuple[Tensor, Tensor]:
         """
             view: view camera
             depth: depthmap 
@@ -126,9 +119,11 @@ class LossDepthNormalConsistency(
     def forward(
         self,
         prediction: DecoderOutput,
+        depth: Tensor,
         batch: BatchedExample,
         gaussians: Gaussians,
         global_step: int,
+        scale_invariant: bool,
         valid_depth_mask: Tensor | None
     ) -> Float[Tensor, ""]:
         
@@ -151,7 +146,7 @@ class LossDepthNormalConsistency(
             rearrange(batch['target']['intrinsics'], "b v i j -> (b v) i j"),
             rearrange(batch['target']['near'], "b v -> (b v)"),
             rearrange(batch['target']['far'], "b v -> (b v)"),
-            scale_invariant=True
+            scale_invariant=scale_invariant
         )
         depth_normal = depth_normal.permute(0, 3, 1, 2)
 
@@ -160,5 +155,5 @@ class LossDepthNormalConsistency(
         normal2 = torch.bmm(c2w[:, :3, :3], predicted_normal.reshape(b*v, 3, -1))
         render_normal_world = normal2.reshape(b*v, 3, *predicted_normal.shape[2:])
         
-        normal_error = 1 - (render_normal_world * depth_normal.detach()).sum(dim=1)
+        normal_error = 1 - (render_normal_world * depth_normal).sum(dim=1)
         return weight * normal_error.mean()

@@ -1,0 +1,10 @@
+defaults:
+  - dataset: re10k
+
+ply_dir: null
+sh_degree: 4
+
+dataset:
+  overfit_to_scene: null
+  scene_ids: null
+  is_finetuning: false

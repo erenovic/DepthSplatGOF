@@ -1,0 +1,17 @@
+{
+    "scan40_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    },
+    "scan21_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    },
+    "scan45_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    },
+    "scan63_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    },
+    "scan82_train": {
+        "context": [35, 33, 31, 29], "target": [34, 32, 30]
+    }
+}

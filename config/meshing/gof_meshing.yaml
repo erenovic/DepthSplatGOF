@@ -1,0 +1,19 @@
+
+sh_degree: 4
+
+model_path: null
+ply_path: null
+
+filter_mesh: true
+texture_mesh: true
+n_binary_steps: 8
+
+export_gaussians: false
+extract_all_meshes: true
+
+mesh_evaluation_cfg:
+  scene_parent_dir: null
+  thresh: 0.2
+  patch_size: 60.0
+  max_dist: 20.0
+  visualize_threshold: 10.0

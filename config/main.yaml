@@ -4,7 +4,9 @@ defaults:
   - model/encoder: depthsplat
   - model/decoder: splatting_cuda
   - loss: [mse]
-
+  - finetuning: gof_finetuning
+  - meshing: gof_meshing
+  
 wandb:
   project: depthsplat
   entity: pug
@@ -17,6 +19,7 @@ mode: train
 dataset:
   overfit_to_scene: null
   scene_ids: null
+  is_finetuning: false
 
 data_loader:
   train:
@@ -25,7 +28,7 @@ data_loader:
     batch_size: 4
     seed: 1234
   test:
-    num_workers: 4
+    num_workers: 2
     persistent_workers: false
     batch_size: 1
     seed: 2345

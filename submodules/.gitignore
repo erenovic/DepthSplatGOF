@@ -1,0 +1,4 @@
+# Do not include .egg-info folders, third_party and build folders
+*.egg-info/
+/build
+/third_party

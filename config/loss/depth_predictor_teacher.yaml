@@ -1,0 +1,17 @@
+depth_predictor_teacher:
+  weight: 0.05
+  apply_after_step: 0
+  warmup_steps: -1
+  has_weight_schedule: false
+
+  teacher_depth_model_path: pretrained/depthsplat-depth-small-3d79dd5e.pth
+  teacher_depth_model_cfg:
+    num_scales: 1
+    upsample_factor: 8
+    lowest_feature_resolution: 8
+    monodepth_vit_type: vits
+    depth_unet_channels: 128
+    grid_sample_disable_cudnn: false
+
+    costvolume_nearest_n_views: null
+    multiview_trans_nearest_n_views: null

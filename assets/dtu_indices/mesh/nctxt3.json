@@ -1,0 +1,182 @@
+{
+    "scan24_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan37_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    }, 
+    "scan40_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan55_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan63_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan65_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan69_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan83_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan97_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan105_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan106_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan110_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan114_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan118_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    },
+    "scan122_train_00": {
+        "context": [
+            0,
+            1,
+            2
+        ],
+        "target": [
+            23,
+            24,
+            33
+        ]
+    }
+}

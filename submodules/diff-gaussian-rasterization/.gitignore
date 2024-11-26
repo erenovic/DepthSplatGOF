@@ -1,0 +1,5 @@
+/build
+
+# Ignore *.egg-info/ directories
+*.egg-info/
+/third_party

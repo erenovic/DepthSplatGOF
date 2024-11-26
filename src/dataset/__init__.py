@@ -9,6 +9,7 @@ from .camera_dataset_scannet import CameraDatasetScannet, CameraDatasetScannetCf
 from .camera_dataset_scannetpp import CameraDatasetScannetPP, CameraDatasetScannetPPCfg
 from .camera_dataset_dtu import CameraDatasetDTU, CameraDatasetDTUCfg
 from .camera_dataset_tnt import CameraDatasetTNT, CameraDatasetTNTCfg
+from .camera_dataset_dtu_test import CameraDatasetDTUTest, CameraDatasetDTUTestCfg
 from .types import Stage
 from .view_sampler import get_view_sampler
 
@@ -19,7 +20,7 @@ DATASETS: dict[str, Dataset] = {
     "camera_dl3dv": CameraDatasetDL3DV,
     "camera_scannet": CameraDatasetScannet,
     "camera_scannetpp": CameraDatasetScannetPP,
-    "camera_dtu": CameraDatasetDTU,
+    "camera_dtu": CameraDatasetDTUTest,
     "camera_tnt": CameraDatasetTNT,
 }
 
@@ -31,7 +32,7 @@ DatasetCfg = (
     CameraDatasetDL3DVCfg | 
     CameraDatasetScannetCfg |
     CameraDatasetScannetPPCfg |
-    CameraDatasetDTUCfg | 
+    CameraDatasetDTUTestCfg | 
     CameraDatasetTNTCfg
 )
 

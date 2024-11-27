@@ -25,6 +25,7 @@ with install_import_hook(
     from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.dataset.camera_dataset import CameraDataset
     from src.dataset import get_dataset
+    from gaussian_hierarchy import create_hierarchy_and_merge
 
 
 @torch.no_grad()
@@ -116,6 +117,7 @@ def merge_gaussians(cfg_dict: DictConfig):
             )
             scene_gaussians.merge(gaussians)
 
+        scene_gaussians = create_hierarchy_and_merge(scene_gaussians, depth=1)
         scene_gaussians.export_ply(full_scene_dir / "merged_gaussians.ply")
 
         ctxt_cameras = list({camera.uid: camera for camera in ctxt_cameras}.values())

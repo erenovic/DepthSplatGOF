@@ -26,7 +26,8 @@ struct Box
 	Eigen::Vector4f maxx;
 };
 
-typedef Eigen::Matrix<float, 48, 1> SHs;
+// I changed 48 = 16 * 3 to 75 = 25 * 3
+typedef Eigen::Matrix<float, 75, 1> SHs;
 
 #else
 

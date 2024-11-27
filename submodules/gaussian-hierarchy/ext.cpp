@@ -18,4 +18,5 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
   m.def("expand_to_target", &ExpandToTarget);
   m.def("expand_to_size", &ExpandToSize);
   m.def("get_interpolation_weights", &GetTsIndexed);
+  m.def("create_hierarchy_and_merge", &CreateHierarchyAndMerge);
 }

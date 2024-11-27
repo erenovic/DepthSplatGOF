@@ -16,6 +16,7 @@ os.path.dirname(os.path.abspath(__file__))
 
 setup(
     name="gaussian_hierarchy",
+    packages=["gaussian_hierarchy"],
     ext_modules=[
         CUDAExtension(
             name="gaussian_hierarchy._C",
@@ -23,6 +24,9 @@ setup(
             "hierarchy_loader.cpp",
             "hierarchy_writer.cpp",
             "traversal.cpp",
+            "PointbasedKdTreeGenerator.cpp",
+            "ClusterMerger.cpp",
+            # "populate_gaussians.cpp",
             "runtime_switching.cu",
             "torch/torch_interface.cpp",
             "ext.cpp"],

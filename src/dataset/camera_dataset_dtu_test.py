@@ -261,23 +261,20 @@ class CameraDatasetDTUTest(CameraDataset):
         tgt_cam_indices: list[int],
         mesh_cam_indices: list[int],
     ):
-        chunk_path = self.index[chosen_scene]
-
-        # Load the chunk.
-        chunk = torch.load(chunk_path)
-
-        for sample in chunk:
-            scene = sample["key"]
-
-            if scene != chosen_scene:
+        for scene_id_w_test_num in self.scene_ids:
+            scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
+            test_num = scene_id_w_test_num.split("_")[-1]
+            
+            if scene_id != chosen_scene:
                 continue
 
-            extrinsics, intrinsics = self.convert_poses(sample["cameras"])
+            for scene_path in self.scenes:
+                if scene_path.name in scene_id:
+                    break
 
-            # Skip the example if the field of view is too wide.
-            if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
-                print(f"Skipping {scene} because the field of view is too wide.")
-                continue
+            image_paths = sorted((scene_path / "image").glob("*.png"))
+            images = self.convert_images(image_paths)
+            extrinsics, intrinsics = self.convert_poses(scene_path, tuple(images.shape))
 
             return self.cam_iterator(
                 intrinsics,
@@ -285,10 +282,10 @@ class CameraDatasetDTUTest(CameraDataset):
                 ctxt_cam_indices,
                 tgt_cam_indices,
                 mesh_cam_indices,
-                sample["images"],
+                image_paths,
                 self.near,
                 self.far,
                 tuple(self.cfg.image_shape),
-                scene,
+                scene_id,
                 test_num=test_num,
             )

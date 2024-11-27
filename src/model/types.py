@@ -242,7 +242,7 @@ class Gaussians:
     def subsample(self, indices: torch.Tensor) -> "Gaussians":
         return Gaussians(
             means=self.means[:, indices],
-            covariances=self.covariances[:, indices],
+            covariances=self.covariances[:, indices] if self.covariances is not None else None,
             harmonics=self.harmonics[:, indices],
             opacities=self.opacities[:, indices],
             scales=self.scales[:, indices],

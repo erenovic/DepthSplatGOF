@@ -1,0 +1,65 @@
+#!/bin/bash
+
+### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
+### Note: --gres=gpu:x should equal to ntasks-per-node
+#SBATCH --job-name=trainjob_scratch
+#SBATCH --nodes=1               # should match with trainer.num_nodes
+#SBATCH --ntasks-per-node=2
+#SBATCH --gpus=rtx_4090:2
+#SBATCH --ntasks=2
+#SBATCH --cpus-per-task=4
+#SBATCH --mem-per-cpu=5g
+#SBATCH --gres=gpumem:24g        # gpu per node
+##SBATCH --constraint=rtx_4090
+#SBATCH --time=48:00:00
+
+#SBATCH --output=./slurm_files/%x-%j.out
+#SBATCH --error=./slurm_files/%x-%j.err
+
+#SBATCH --mail-type=all
+#SBATCH --mail-user=ecetin@student.ethz.ch
+
+# Initialize conda
+eval "$(conda shell.bash hook)"
+
+# Activate your conda environment
+module load eth_proxy
+conda activate gensplat
+
+export HYDRA_FULL_ERROR=1
+export TORCH_USE_CUDA_DSA=1
+export CUDA_LAUNCH_BLOCKING=1
+export TYPE_CHECKING=1
+
+#################################################################
+echo "STARTING THE TRAINING"
+echo "Running on $(hostname)"
+echo "Submitting the job from directory: $SLURM_SUBMIT_DIR"
+echo "Home directory: $HOME"
+echo "Using conda environment: $CONDA_PREFIX"
+echo "Current working directory: $PWD"
+echo "Current node: $SLURM_NODELIST"
+echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
+#################################################################
+#################################################################
+python --version
+nvcc --version
+
+srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
+    python -m src.main +experiment=dtu \
+        data_loader.train.batch_size=3 \
+        dataset.test_chunk_interval=10 \
+        trainer.max_steps=300000 \
+        train.no_log_projections=true \
+        model.encoder.upsample_factor=8 \
+        model.encoder.lowest_feature_resolution=8 \
+        model.encoder.gaussian_regressor_channels=16 \
+        model.encoder.feature_upsampler_channels=64 \
+        model.encoder.return_depth=true \
+        optimizer.disable_depth_predictor_optimization=false \
+        checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
+        loss=[mse,lpips,smoothness,depth_normal_consistency] \
+        loss.depth_normal_consistency.apply_after_step=0 \
+        wandb.project=depthsplat_dtu \
+        wandb.name=dtu_try
+        

@@ -106,3 +106,17 @@ class CameraDataset(IterableDataset, ABC):
         mesh_cam_indices: list[int],
     ) -> tuple[list[Camera], list[Camera], list[Camera], str]:
         pass
+
+    def rescale_vertices(cls, vertices):
+        """
+        By default, returns the vertices back. But for some datasets, 
+        the vertices need to be rescaled.
+        """
+        return vertices
+    
+    def rescale_camera_params(cls, extrinsics, intrinsics):
+        """
+        By default, returns the extrinsics and intrinsics back. But for some datasets, 
+        the extrinsics and intrinsics need to be rescaled.
+        """
+        return extrinsics, intrinsics

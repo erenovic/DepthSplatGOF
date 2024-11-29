@@ -13,6 +13,8 @@ from einops import rearrange
 import json
 import time
 import matplotlib.pyplot as plt
+import open3d as o3d
+import trimesh
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -24,6 +26,7 @@ with install_import_hook(
     from src.global_cfg import set_cfg
     
     from src.dataset.camera import Camera, patch_shim
+    from src.dataset.camera_dataset import CameraDataset
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
     from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.model.types import Gaussians
@@ -157,45 +160,11 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
     cfg = load_typed_root_config(cfg_dict)
     set_cfg(cfg_dict)
 
-    ply_path_provided = cfg.meshing.ply_path is not None
-    model_path_provided = cfg.meshing.model_path is not None
-
-    assert (
-        ply_path_provided + model_path_provided
-    ) == 1, "Exactly one of ply_path or model_path must be provided."
-
-    ####### Load the model ######################
-    if cfg.meshing.model_path:
-        model_path = Path(cfg.meshing.model_path)
-        print(cyan(f"Loading model for generalizable initialization from {model_path}"))
-        loaded_model = load_model(model_path, cfg, load_decoder=True)
-        encoder = loaded_model["encoder"]
-        decoder = loaded_model["decoder"]
-
-        base_dir = Path(cfg.meshing.model_path).parent.parent
-        method_prefix = "mesh_model"
-        iteration = int(Path(cfg.meshing.model_path).stem.split("_")[-1])
+    iteration = int(Path(cfg.meshing.model_path).stem.split("_")[-1])
+    root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
     
-    elif cfg.meshing.ply_path:
-        print(cyan(f"Loading PLY file from {cfg.meshing.ply_path}"))
-        base_dir = Path(cfg.meshing.ply_path).parent.parent
-        method_prefix = "mesh_ply"
-        iteration = int(Path(cfg.meshing.ply_path).stem.split("_")[-1])
-
-    if cfg_dict.output_dir:
-        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
-    else:
-        root_save_dir = base_dir / method_prefix / f"iter_{iteration}"
-
     ####### Get the dataset #####################
-    dataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
-
-    result_dict = {
-        "psnr": 0.,
-        "ssim": 0.,
-        "lpips": 0.,
-        "n_frames": 0
-    }
+    dataset: CameraDataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
 
     for iteration, (ctxt_cameras, tgt_cameras, mesh_cameras, test_num) in enumerate(dataset, 1):
         ctxt_cameras = patch_shim(
@@ -216,112 +185,73 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         scene_id_w_test_num = f"{scene}_{test_num}"
         print(cyan(f"{iteration}. Reconstructing scene {scene_id_w_test_num}..."))
 
-        save_dir = root_save_dir / scene / test_num
+        save_dir = root_save_dir / scene / test_num / "gof_mesh"
         makedirs(save_dir, exist_ok=True)
 
-        ####### Get the gaussians ###################
-        if cfg.meshing.model_path:
-            torch.cuda.synchronize()
-            encoder_time = time.time()
-            gaussians, visualization_dump = encoder.get_gaussians_from_camera(
-                cameras=ctxt_cameras
-            )
-            torch.cuda.synchronize()
-            encoder_time = time.time() - encoder_time
+        gaussians_path = save_dir.parent / "gaussians.ply"
+        assert gaussians_path.exists(), f"Could not find gaussians at {gaussians_path}"
 
-            if cfg.meshing.export_gaussians:
-                gaussians.export_ply(save_dir / "gaussians.ply")
-
-        elif cfg.meshing.ply_path:
-            gaussians = Gaussians.load_ply(
-                max_sh_degree=cfg.meshing.sh_degree,
-                path=Path(cfg.meshing.ply_path),
-                device=torch.device("cuda")
-            )
-
-        # ####### Computer filter 3D and apply it on scales and opacities ########
-        # gaussians.compute_filter_3D(mesh_cameras)
-        # filtered_opacities = gaussians.get_opacity_with_3D_filter
-        # filtered_scales = gaussians.get_scaling_with_3D_filter
-        # gaussians.opacities = filtered_opacities
-        # gaussians.scales = filtered_scales
-
-        ######## Subsample the gaussians ############
-        print(f"Number of Gaussians before subsampling: {len(gaussians)}")
-        # indices = (gaussians.opacities > -1.0).flatten()
-        # Get indices of Gaussians which are in the largest 0.8 percentile of opacities
-        # indices = torch.argsort(gaussians.opacities, descending=True, dim=1).flatten()
-        # indices = indices[:int(1.0 * len(gaussians))]
-        # gaussians = gaussians.subsample(indices)
-        
-        gaussians = create_hierarchy_and_merge(gaussians, depth=2)
-        gaussians.opacities = gaussians.opacities.clamp(0.0, 1.0)
-
-        print(f"Number of Gaussians after subsampling: {len(gaussians)}")
-
-        opacities = gaussians.opacities.cpu().numpy().flatten()
-        plot_opacity_histogram(opacities, save_dir)
-        min_opacity = opacities.min().item()
-        max_opacity = opacities.max().item()
-        mean_opacity = opacities.mean().item()
-
-        scale_norms = np.linalg.norm(gaussians.scales.cpu().numpy()[0], axis=1)
-        plot_scales_norm_histogram(scale_norms, save_dir)
-        min_scale = scale_norms.min().item()
-        max_scale = scale_norms.max().item()
-        mean_scale = scale_norms.mean().item()
-
-        num_gaussians = (
-            gaussians.mask.sum().item() if gaussians.mask is not None else len(gaussians)
+        gaussians = Gaussians.load_ply(
+            max_sh_degree=cfg.meshing.sh_degree,
+            path=gaussians_path,
+            device=torch.device("cuda")
         )
-        print("Active number of Gaussians:", num_gaussians)
 
-        ####### Render depth predictor depth ########
-        if cfg.meshing.model_path:
-            psnr, ssim, lpips = save_model_depth_and_normal(
-                decoder=decoder,
-                visualization_dump=visualization_dump,
-                gaussians=gaussians,
-                ctxt_cameras=ctxt_cameras,
-                tgt_cameras=tgt_cameras,
-                save_dir=save_dir
-            )
-            
-            assert len(psnr) == len(ssim) == len(lpips), \
-                "Different number of PSNR, SSIM, and LPIPS values"
+        # gaussians = create_hierarchy_and_merge(gaussians, depth=3)
+        # print(f" -- Number of gaussians: {len(gaussians)}")
 
-            result_dict["psnr"] += sum(psnr)
-            result_dict["ssim"] += sum(ssim)
-            result_dict["lpips"] += sum(lpips)
-            result_dict["n_frames"] += len(psnr)
+        torch.cuda.synchronize()
+        mesh_time = time.time()
 
-        ####### Extract the mesh ####################
+        num_gaussians = len(gaussians)
 
-        if cfg.meshing.extract_all_meshes:
-            torch.cuda.synchronize()
-            mesh_time = time.time()
+        mesh_path = marching_tetrahedra_with_binary_search(
+            render_path=save_dir,
+            context_views=ctxt_cameras,
+            views=mesh_cameras,
+            gaussians=gaussians,
+            background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
+            kernel_size=0.0,
+            scale_invariant=cfg.model.decoder.scale_invariant,
+            filter_mesh=cfg.meshing.filter_mesh,
+            texture_mesh=cfg.meshing.texture_mesh,
+            n_binary_steps=cfg.meshing.n_binary_steps,
+        )
 
-            marching_tetrahedra_with_binary_search(
-                render_path=save_dir,
-                context_views=ctxt_cameras,
-                views=mesh_cameras,
-                gaussians=gaussians,
-                background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
-                kernel_size=0.0,
-                scale_invariant=cfg.model.decoder.scale_invariant,
-                filter_mesh=cfg.meshing.filter_mesh,
-                texture_mesh=cfg.meshing.texture_mesh,
-                n_binary_steps=cfg.meshing.n_binary_steps,
-            )
+        torch.cuda.synchronize()
+        mesh_time = time.time() - mesh_time
 
-            torch.cuda.synchronize()
-            mesh_time = time.time() - mesh_time
+        # NOTE: Temporary solution: Subsample meshes to have fewer faces, required for
+        # mesh cleaning with frustum
+        estimated_mesh: o3d.geometry.TriangleMesh = o3d.io.read_triangle_mesh(str(mesh_path))
+        num_faces = np.asarray(estimated_mesh.triangles).shape[0]
+        # Subsample number of faces to have a similar number of faces to training config
+        SUBSAMPLE_RATIO = (256 * 256) / (3 * 576 * 800)
+        tgt_number_of_triangles = int(num_faces * SUBSAMPLE_RATIO)
+        print(cyan(f"Reducing number of faces from {num_faces} to {tgt_number_of_triangles}"))
 
-            print(cyan(f"Extracted mesh for {scene_id_w_test_num} to {save_dir}. Quitting successfully..."))
-        
-        else:
-            mesh_time = None
+        reduced_mesh = estimated_mesh.simplify_quadric_decimation(
+            target_number_of_triangles=tgt_number_of_triangles
+        )
+        # Save reduced_mesh to temp and load back as trimesh
+        temp_path = "/tmp/reduced_mesh.ply"
+        o3d.io.write_triangle_mesh(temp_path, reduced_mesh)
 
+        reduced_mesh = trimesh.load(temp_path)
+
+        # reduced_mesh = trimesh.load(mesh_path)
+
+        # Scale the estimated mesh using CameraDatasetDTU.rescale_vertices
+        reduced_mesh.vertices = dataset.rescale_vertices(reduced_mesh.vertices)
+
+        num_faces = np.asarray(reduced_mesh.faces).shape[0]
+        num_vertices = np.asarray(reduced_mesh.vertices).shape[0]
+
+        final_path = save_dir / "final_mesh.ply"
+        reduced_mesh.export(str(final_path))
+
+        print(cyan(f"Extracted mesh for {scene_id_w_test_num} to {final_path}. Quitting successfully..."))
+    
         # Get GPU model for logging
         gpu_model = torch.cuda.get_device_name(0)
 
@@ -331,23 +261,11 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             "image_shape": (ctxt_cameras[0].image_height, ctxt_cameras[0].image_width),
             "num_context_views": len(ctxt_cameras),
             "num_gaussians": num_gaussians,
-            "visual_metrics": {
-                "psnr": psnr if cfg.meshing.model_path else None,
-                "ssim": ssim if cfg.meshing.model_path else None,
-                "lpips": lpips if cfg.meshing.model_path else None
-            },
-            "opacity_stats": {
-                "min": min_opacity,
-                "max": max_opacity,
-                "mean": mean_opacity
-            },
-            "scale_stats": {
-                "min": min_scale,
-                "max": max_scale,
-                "mean": mean_scale
-            },
-            "encoder_time": encoder_time,
             "mesh_time": mesh_time,
+            "mesh_info": {
+                "num_faces": num_faces,
+                "num_vertices": num_vertices
+            },
             "gpu_model": gpu_model,
             "context_indices": [camera.uid for camera in ctxt_cameras],
             "target_indices": [camera.uid for camera in tgt_cameras],
@@ -355,7 +273,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             "near": ctxt_cameras[0].znear.item(),
             "far": ctxt_cameras[0].zfar.item(),
         }
-        with open(save_dir / "mesh_extraction_details.json", "w") as f:
+        with open(save_dir / "mesh_results.json", "w") as f:
             json.dump(results, f, indent=4)
 
         # Empty cache at the end of each scene reconstruction
@@ -363,14 +281,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         
         # breakpoint()
     
-    with open(root_save_dir / "visual_results.json", "w") as f:
-        result_dict["psnr"] /= result_dict["n_frames"]
-        result_dict["ssim"] /= result_dict["n_frames"]
-        result_dict["lpips"] /= result_dict["n_frames"]
-        json.dump(result_dict, f, indent=4)
 
-
-    
 if __name__ == "__main__":
     warnings.filterwarnings("ignore")
     torch.set_float32_matmul_precision('high')

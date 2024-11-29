@@ -114,14 +114,14 @@ if __name__ == '__main__':
     inbound = ((data_down >= BB[:1] - patch) & (data_down < BB[1:] + patch * 2)).sum(axis=-1) == 3
     data_in = data_down[inbound]
 
-    write_vis_pcd(
-        f'{args.vis_out_dir}/vis_{args.scan:03}_down.ply', data_down, 
-        np.tile([1, 1, 1], (data_down.shape[0], 1))
-    )
-    write_vis_pcd(
-        f'{args.vis_out_dir}/vis_{args.scan:03}_in.ply', data_in,
-        np.tile([1, 1, 1], (data_in.shape[0], 1))
-    )
+    # write_vis_pcd(
+    #     f'{args.vis_out_dir}/vis_{args.scan:03}_down.ply', data_down, 
+    #     np.tile([1, 1, 1], (data_down.shape[0], 1))
+    # )
+    # write_vis_pcd(
+    #     f'{args.vis_out_dir}/vis_{args.scan:03}_in.ply', data_in,
+    #     np.tile([1, 1, 1], (data_in.shape[0], 1))
+    # )
 
     data_grid = np.around((data_in - BB[:1]) / Res).astype(np.int32)
     grid_inbound = ((data_grid >= 0) & (data_grid < np.expand_dims(ObsMask.shape, 0))).sum(axis=-1) == 3
@@ -129,20 +129,20 @@ if __name__ == '__main__':
     in_obs = ObsMask[data_grid_in[:, 0], data_grid_in[:, 1], data_grid_in[:, 2]].astype(np.bool_)
     data_in_obs = data_in[grid_inbound][in_obs]
 
-    write_vis_pcd(
-        f'{args.vis_out_dir}/vis_{args.scan:03}_grid_in.ply', data_grid_in,
-        np.tile([1, 1, 1], (data_grid_in.shape[0], 1))
-    )
+    # write_vis_pcd(
+    #     f'{args.vis_out_dir}/vis_{args.scan:03}_grid_in.ply', data_grid_in,
+    #     np.tile([1, 1, 1], (data_grid_in.shape[0], 1))
+    # )
 
-    write_vis_pcd(
-        f'{args.vis_out_dir}/vis_{args.scan:03}_inbound.ply', data_in[grid_inbound],
-        np.tile([1, 1, 1], (data_in_obs.shape[0], 1))
-    )
+    # write_vis_pcd(
+    #     f'{args.vis_out_dir}/vis_{args.scan:03}_inbound.ply', data_in[grid_inbound],
+    #     np.tile([1, 1, 1], (data_in_obs.shape[0], 1))
+    # )
 
-    write_vis_pcd(
-        f'{args.vis_out_dir}/vis_{args.scan:03}_in_obs.ply', data_in_obs,
-        np.tile([1, 1, 1], (data_in_obs.shape[0], 1))
-    )
+    # write_vis_pcd(
+    #     f'{args.vis_out_dir}/vis_{args.scan:03}_in_obs.ply', data_in_obs,
+    #     np.tile([1, 1, 1], (data_in_obs.shape[0], 1))
+    # )
 
     pbar.update(1)
     pbar.set_description('read STL pcd')

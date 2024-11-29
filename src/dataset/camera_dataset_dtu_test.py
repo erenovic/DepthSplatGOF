@@ -244,7 +244,7 @@ class CameraDatasetDTUTest(CameraDataset):
         return vertices * 200.0
     
     @classmethod
-    def rescale_extrinsics(cls, extrinsics, intrinsics):
+    def rescale_camera_params(cls, extrinsics, intrinsics):
         """
         The conversion of data from MVS dataset scales the extrinsics matrix last column
         (camera position) by (1. / 200). This function rescales the extrinsics to the original scale.

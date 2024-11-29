@@ -382,7 +382,7 @@ def clean_mesh_faces_outside_frustum(
     #     new_mesh = meshes[np.argmax([len(mesh.faces) for mesh in meshes])]
     #     new_mesh.export(new_mesh_file)
 
-    o3d.io.write_triangle_mesh(str(new_mesh_file).replace(".ply", "_raw.ply"), mesh_o3d)
+    # o3d.io.write_triangle_mesh(str(new_mesh_file).replace(".ply", "_raw.ply"), mesh_o3d)
     print("finishing removing triangles")
 
 

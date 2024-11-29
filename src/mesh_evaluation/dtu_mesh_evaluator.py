@@ -20,34 +20,10 @@ from src.logging import cyan
 
 class DTUMeshEvaluator(MeshEvaluator):
     def __init__(self, cfg, estimation_path: Path, set_idx: int = 0):
-        super().__init__(cfg, estimation_path)
+        super().__init__(cfg, save_dir=estimation_path.parent)
         
-        # # NOTE: Temporary solution: Subsample meshes to have fewer faces, required for
-        # # mesh cleaning with frustum
-        # estimated_mesh: o3d.geometry.TriangleMesh = o3d.io.read_triangle_mesh(
-        #     str(estimation_path)
-        # )
-        # num_faces = np.asarray(estimated_mesh.triangles).shape[0]
-        # # Subsample number of faces to have a similar number of faces to training config
-        # SUBSAMPLE_RATIO = (256 * 256) / (576 * 800)
-        # tgt_number_of_triangles = int(num_faces * SUBSAMPLE_RATIO)
-        # print(cyan(f"Reducing number of faces from {num_faces} to {tgt_number_of_triangles}"))
-
-        # reduced_mesh = estimated_mesh.simplify_quadric_decimation(
-        #     target_number_of_triangles=tgt_number_of_triangles
-        # )
-        # # Save reduced_mesh to temp and load back as trimesh
-        # tmp_save_path = "/tmp/reduced_mesh.ply"
-        # o3d.io.write_triangle_mesh(tmp_save_path, reduced_mesh)
-        # self.estimated_mesh: trimesh.Trimesh = trimesh.load(tmp_save_path)
-        # print(f"New number of faces: {self.estimated_mesh.faces.shape[0]}")
-
         self.estimated_mesh: trimesh.Trimesh = trimesh.load(estimation_path)
-
-        # Scale the estimated mesh using CameraDatasetDTU.rescale_vertices
-        self.estimated_mesh.vertices = CameraDatasetDTU.rescale_vertices(
-            self.estimated_mesh.vertices
-        )
+        print(f"Number of faces: {self.estimated_mesh.faces.shape[0]}")
 
         self.to_tensor = tf.ToTensor()
         self.calibration_dir = Path("datasets/dtu_gof/Calibration/cal18")
@@ -129,7 +105,7 @@ class DTUMeshEvaluator(MeshEvaluator):
                 continue
 
             extrinsics, intrinsics = CameraDatasetDTU.convert_poses(sample["cameras"])
-            extrinsics, intrinsics = CameraDatasetDTU.rescale_extrinsics(extrinsics, intrinsics)
+            extrinsics, intrinsics = CameraDatasetDTU.rescale_camera_params(extrinsics, intrinsics)
 
             ctxt_cameras, _, _, _ = CameraDatasetDTU.cam_iterator(
                 intrinsics,
@@ -167,7 +143,7 @@ class DTUMeshEvaluator(MeshEvaluator):
         img_shape: tuple[int, int]
     ) -> Path:
         clean_mesh_path = self.save_dir / "cleaned.ply"
-        final_mesh_path = self.save_dir / "final.ply"
+        final_mesh_path = self.save_dir / "cleaned_final.ply"
 
         mask_dilated_size = 11
 
@@ -190,8 +166,7 @@ class DTUMeshEvaluator(MeshEvaluator):
             mask_dilated_size=mask_dilated_size
         )
 
-        print(cyan(f"Final mesh saved at: {final_mesh_path}"))
-
+        # final_mesh_path = clean_mesh_path
         return final_mesh_path
 
     def evaluate_mesh(self, mesh_path: Path, scan: str, dataset_dir: Path, vis_out_dir: Path):

@@ -18,7 +18,7 @@ from .view_sampler.view_sampler_evaluation import ViewSamplerEvaluation
 from .camera import Camera
 from .shims.crop_shim import rescale_and_crop
 from ..geometry.projection import get_fov
-from src.dataset.view_sampler.adaptive_sampling import pose_distance
+from src.dataset.view_sampler.adaptive_sampling import sample_views
 from src.logging import cyan
 from .camera_dataset import CameraDataset
 
@@ -144,25 +144,7 @@ class CameraDatasetDTU(CameraDataset):
                             task_indices = torch.arange(len(extrinsics)).tolist()
                         else: 
                             # Apply adaptive choice for cameras
-                            combined_measure, _, t_measure = pose_distance(
-                                extrinsics[context_indices], extrinsics
-                            )
-
-                            # Sample context indices from combined_measure row-wise
-                            context_index_matrix = torch.tensor(context_indices).repeat(len(context_indices), 1)
-                            combined_measure_upper_threshold = torch.gather(
-                                combined_measure, dim=1, index=context_index_matrix
-                            ).max(dim=1, keepdim=True).values
-                            t_measure_upper_threshold = torch.gather(
-                                t_measure, dim=1, index=context_index_matrix
-                            ).max(dim=1, keepdim=True).values
-
-                            mask = (
-                                (combined_measure <= combined_measure_upper_threshold) &
-                                (t_measure <= t_measure_upper_threshold)
-                            )
-                            mask = torch.all(mask, dim=0)
-                            task_indices = torch.where(mask)[0].tolist()
+                            task_indices = sample_views(extrinsics, context_indices)
 
                         print(cyan(f"Context indices: {context_indices}"))
                         print(cyan(f"Target indices: {target_indices}"))

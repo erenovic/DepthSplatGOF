@@ -21,6 +21,7 @@ from .shims.crop_shim import apply_crop_shim
 from .types import Stage
 from .view_sampler import ViewSampler
 from src.logging import cyan
+from src.dataset.view_sampler.adaptive_sampling import sample_views
 
 
 @dataclass
@@ -117,15 +118,24 @@ class DatasetDTU(IterableDataset):
         for meta in self.metas:
             scan, light_idx, ref_view, src_views = meta
 
-            src_view_ids = self.shuffle(src_views)
+            # ctxt_view_ids = self.shuffle(src_views)[:self.view_sampler.num_context_views]
+            # tgt_view_ids = [ref_view]
 
-            ctxt_view_ids = [ref_view] + src_view_ids[:self.view_sampler.num_context_views - 1]
-            tgt_view_ids = src_view_ids[
-                self.view_sampler.num_context_views - 1:
-                self.view_sampler.num_context_views - 1 + self.view_sampler.num_target_views
-            ]
+            # ctxt_view_ids = src_view_ids[:self.view_sampler.num_context_views]
+            # tgt_view_candidates = sample_views(self.extrinsics, ctxt_view_ids)
+            # tgt_view_ids = [x for x in tgt_view_candidates if x not in ctxt_view_ids]
+            # tgt_view_ids = self.shuffle(tgt_view_ids)[
+            #     :self.view_sampler.num_target_views
+            # ]
+            context_indices, target_indices = self.view_sampler.sample(
+                scan,               # Dummy
+                self.extrinsics,
+                self.intrinsics,    # Dummy
+            )
+            context_indices = context_indices.tolist()
+            target_indices = target_indices.tolist()
 
-            all_ids = ctxt_view_ids + tgt_view_ids
+            all_ids = context_indices + target_indices
             # extrinsics, intrinsics = self.convert_poses(view_paths)
             extrinsics = self.extrinsics[self.remap[all_ids]]
             intrinsics = self.intrinsics[self.remap[all_ids]]
@@ -152,20 +162,20 @@ class DatasetDTU(IterableDataset):
 
             example = {
                 "context": {
-                    "extrinsics": extrinsics[:len(ctxt_view_ids)],
-                    "intrinsics": intrinsics[:len(ctxt_view_ids)],
-                    "image": images[:len(ctxt_view_ids)],
-                    "near": near_fars[:len(ctxt_view_ids), 0],
-                    "far": near_fars[:len(ctxt_view_ids), 1],
-                    "index": torch.Tensor(ctxt_view_ids),
+                    "extrinsics": extrinsics[:len(context_indices)],
+                    "intrinsics": intrinsics[:len(context_indices)],
+                    "image": images[:len(context_indices)],
+                    "near": near_fars[:len(context_indices), 0],
+                    "far": near_fars[:len(context_indices), 1],
+                    "index": torch.Tensor(context_indices),
                 },
                 "target": {
-                    "extrinsics": extrinsics[len(ctxt_view_ids):],
-                    "intrinsics": intrinsics[len(ctxt_view_ids):],
-                    "image": images[len(ctxt_view_ids):],
-                    "near": near_fars[len(ctxt_view_ids):, 0],
-                    "far": near_fars[len(ctxt_view_ids):, 1],
-                    "index": torch.Tensor(tgt_view_ids),
+                    "extrinsics": extrinsics[len(context_indices):],
+                    "intrinsics": intrinsics[len(context_indices):],
+                    "image": images[len(context_indices):],
+                    "near": near_fars[len(context_indices):, 0],
+                    "far": near_fars[len(context_indices):, 1],
+                    "index": torch.Tensor(target_indices),
                 },
                 "scene": scan,
             }

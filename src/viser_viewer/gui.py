@@ -17,10 +17,9 @@ from viser import ClientHandle
 class ViewerGui:
     def __init__(
         self, 
-        gaussians_path: Path,
-        mesh_path: Path | None, 
+        gaussians: Gaussians,
+        mesh: trimesh.Trimesh | None, 
         cameras: list[Camera],
-        max_sh_degree: int,
         device: torch.device
     ):
         self.rendering_options = list(ViewerOutput.__annotations__.keys())
@@ -35,11 +34,11 @@ class ViewerGui:
             torch.cuda.current_device()
         ).total_memory / (1024 ** 2)
 
-        self.gaussians = Gaussians.load_ply(max_sh_degree, gaussians_path, device)
+        self.gaussians = gaussians
         self.background_color = torch.tensor([0.0, 0.0, 0.0], device=device)
 
-        if mesh_path is not None:
-            self._mesh = trimesh.load(mesh_path)
+        if mesh is not None:
+            self._mesh = mesh
         else:
             print("No mesh provided, creating empty mesh")
             self._mesh = trimesh.Trimesh(vertices=np.zeros((1, 3)), faces=np.zeros((1, 3)))

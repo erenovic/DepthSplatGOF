@@ -46,6 +46,7 @@ from .decoder.decoder import Decoder, DepthRenderingMode, DecoderOutput
 from .encoder import Encoder
 from .types import Gaussians
 from .encoder.visualization.encoder_visualizer import EncoderVisualizer
+from src.loss.loss_depth import LossDepth, LossDepthCfgWrapper, LossDepthCfg
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
@@ -148,6 +149,9 @@ class ModelWrapper(LightningModule):
 
         # This is used for testing.
         self.benchmarker = Benchmarker()
+        self.depth_loss = LossDepth( 
+            LossDepthCfgWrapper(depth_loss=LossDepthCfg(weight=1.0))
+        )
         self.eval_cnt = 0
 
         if self.test_cfg.compute_scores:
@@ -336,6 +340,19 @@ class ModelWrapper(LightningModule):
 
             # if (batch_idx % self.train_cfg.print_log_every_n_steps == 0) and loss.requires_grad:
             #     self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
+
+        self.log(
+            "info/depth_l1",
+            self.depth_loss.forward(
+                output,
+                pred_depths,
+                batch,
+                gaussians,
+                self.global_step,
+                clamp_large_error=-1.,
+                valid_depth_mask=None
+            )
+        )
 
         # color loss on intermediate output
         if supervise_intermediate_depth:
@@ -839,11 +856,36 @@ class ModelWrapper(LightningModule):
                 concat.append(inverse_depth_pred[i])
 
             concat = torch.cat(concat, dim=1)  # [H, W*N]
-
             depth_viz = viz_depth_tensor(concat.cpu().detach())  # [3, H, W*N]
+
+            if "depth" in batch["context"]:
+                depth_gt = batch["context"]["depth"][0]
+                inverse_depth_gt = depth_gt + 1e-6
+
+                concat_gt_depth = []
+                for i in range(inverse_depth_gt.size(0)):
+                    concat_gt_depth.append(inverse_depth_gt[i])
+
+                concat_gt_depth = torch.cat(concat_gt_depth, dim=1)  # [H, W*N]
+                depth_gt_viz = viz_depth_tensor(concat_gt_depth.cpu().detach())  # [3, H, W*N]
+                
+                depth_viz = torch.cat((depth_gt_viz, depth_viz), dim=1)  # [3, H, W*2]
+
+                depth_diff = torch.abs(pred_depths - depth_gt)
+                depth_diff_normalized = (depth_diff - depth_diff.min()) / (depth_diff.max() - depth_diff.min())
+
+                concat_diff_depth = []
+                for i in range(depth_diff_normalized.size(0)):
+                    concat_diff_depth.append(depth_diff_normalized[i])
+
+                concat_diff_depth = torch.cat(concat_diff_depth, dim=1)
+                depth_diff_viz = viz_depth_tensor(concat_diff_depth.cpu().detach(), colormap="viridis")
+
+                depth_viz = torch.cat((depth_viz, depth_diff_viz), dim=1)
 
             # also concat images
             input_images = batch["context"]["image"][0]  # [N, 3, H, W]
+
             concat_img = [img for img in input_images]
             concat_img = torch.cat(concat_img, dim=-1) * 255  # [3, H, W*N]
 

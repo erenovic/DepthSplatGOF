@@ -5,6 +5,7 @@ from jaxtyping import install_import_hook
 
 import warnings
 import json
+import trimesh
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -17,7 +18,7 @@ with install_import_hook(
     from src.logging import cyan
     from src.dataset import get_dataset
     from src.dataset.camera_dataset import CameraDataset
-
+    from src.model.types import Gaussians
 
 @torch.no_grad()
 @hydra.main(
@@ -29,22 +30,17 @@ def view_scene(cfg_dict: DictConfig):
     cfg = load_typed_viewer_config(cfg_dict)
     set_cfg(cfg_dict)
 
-    assert cfg.ply_dir is not None, "Please provide a ply_dir to view the scene."
+    assert cfg.scene_dir is not None, "Please provide a scene_dir to view the scene."
+
+    print(cyan(f"Checking folder {cfg.scene_dir} for ply files."))
     
-    plys_list = list(cfg.ply_dir.glob("*.ply"))
-
-    print(cyan(f"Checking folder {cfg.ply_dir} for ply files."))
-    print(cyan(f"Found {len(plys_list)} ply files."))
+    gaussian_path = cfg.scene_dir / "gaussians.ply"
+    assert gaussian_path.exists(), "Please provide a gaussians.ply file."
     
-    gaussians_cand = [ply for ply in plys_list if "gaussians" in ply.name]
-    assert len(gaussians_cand) == 1, "Please provide a single gaussians ply file."
-    gaussians_ply = gaussians_cand[0]
+    mesh_path = cfg.scene_dir / "tsdf_mesh" / "final_mesh.ply"
+    assert mesh_path.exists(), "Please provide a final_mesh.ply file."
 
-    meshes_cand = [ply for ply in plys_list if "mesh" in ply.name]
-    assert len(meshes_cand) == 1, "Please provide a single mesh ply file."
-    mesh_ply = meshes_cand[0]
-
-    mesh_extraction_details_path = cfg.ply_dir / "mesh_extraction_details.json"
+    mesh_extraction_details_path = mesh_path.parent / "mesh_results.json"
 
     with open(mesh_extraction_details_path, "r") as f:
         extraction_details = json.load(f)
@@ -66,11 +62,18 @@ def view_scene(cfg_dict: DictConfig):
         context_view_ids
     )
 
+    gaussians = Gaussians.load_ply(
+        max_sh_degree=cfg.sh_degree, 
+        path=gaussian_path, 
+        device=torch.device("cuda")
+    )
+    mesh = trimesh.load(mesh_path)
+    mesh.vertices = dataset.scale_vertices(mesh.vertices)
+
     viser_viewer = ViewerGui(
-        gaussians_ply, 
-        mesh_ply, 
+        gaussians=gaussians, 
+        mesh=mesh, 
         cameras=ctxt_cameras,
-        max_sh_degree=cfg.sh_degree,
         device=torch.device("cuda"),
     )
     viser_viewer.set_gui()

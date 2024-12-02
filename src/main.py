@@ -182,7 +182,7 @@ def train(cfg_dict: DictConfig):
     if cfg.mode == "train":
         print("train:", len(data_module.train_dataloader()))
         print("val:", len(data_module.val_dataloader()))
-        print("test:", len(data_module.test_dataloader()))
+        print("test:", len(data_module.test_dataloader(eval_cfg.dataset)))
 
     strict_load = not cfg.checkpointing.no_strict_load
 

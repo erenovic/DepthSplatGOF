@@ -17,7 +17,7 @@ with install_import_hook(
     from src.viser_viewer.gui import ViewerGui
     from src.logging import cyan
     from src.dataset import get_dataset
-    from src.dataset.camera_dataset import CameraDataset
+    from src.dataset.camera_datasets.camera_dataset import CameraDataset
     from src.model.types import Gaussians
 
 @torch.no_grad()

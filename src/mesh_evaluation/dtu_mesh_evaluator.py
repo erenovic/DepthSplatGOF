@@ -9,13 +9,12 @@ import os
 import json
 import trimesh
 
-from src.dataset.camera_dataset_dtu import CameraDatasetDTU
+from src.dataset.camera_datasets.camera_dataset_dtu import CameraDatasetDTU
 from src.mesh_evaluation.mesh_evaluator import MeshEvaluator
 from src.mesh_evaluation.dtu_eval.dtu_mesh_cleaning_utils import (
     clean_mesh_faces_by_mask, 
     clean_mesh_faces_outside_frustum
 )
-from src.logging import cyan
 
 
 class DTUMeshEvaluator(MeshEvaluator):

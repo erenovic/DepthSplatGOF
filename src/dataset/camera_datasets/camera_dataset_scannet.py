@@ -11,28 +11,19 @@ from einops import repeat
 from jaxtyping import Float
 from torch import Tensor
 
-from .dataset import DatasetCfgCommon
-from .types import Stage
-from .view_sampler import ViewSampler
-from .camera import Camera
+from ..dataset import DatasetCfgCommon
+from ..types import Stage
+from ..view_sampler import ViewSampler
 
 from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan
-from src.dataset.camera_dataset import CameraDataset
+from src.dataset.camera_datasets.camera_dataset import CameraDataset
 from src.dataset.shims.crop_shim import crop_sides
-from src.dataset.colmap_utils.colmap_loader import (
-    read_extrinsics_binary, 
-    read_intrinsics_binary, 
-    read_points3D_binary,
-    getView2World,
-    qvec2rotmat,
-    rotmat2qvec,
-)
 
 
 @dataclass
-class CameraDatasetTNTCfg(DatasetCfgCommon):
-    name: Literal["camera_tnt"]
+class CameraDatasetScannetCfg(DatasetCfgCommon):
+    name: Literal["camera_scannet"]
     roots: list[Path]
     baseline_epsilon: float
     max_fov: float
@@ -55,8 +46,8 @@ class CameraDatasetTNTCfg(DatasetCfgCommon):
     is_finetuning: bool = False
 
 
-class CameraDatasetTNT(CameraDataset):
-    cfg: CameraDatasetTNTCfg
+class CameraDatasetScannet(CameraDataset):
+    cfg: CameraDatasetScannetCfg
     
     scenes: list[Path]
     near: float = 0.1
@@ -64,7 +55,7 @@ class CameraDatasetTNT(CameraDataset):
 
     def __init__(
         self,
-        cfg: CameraDatasetTNTCfg,
+        cfg: CameraDatasetScannetCfg,
         stage: Stage,
         view_sampler: ViewSampler
     ) -> None:
@@ -87,8 +78,8 @@ class CameraDatasetTNT(CameraDataset):
         # Collect chunks.
         self.scenes = []
         for root in cfg.roots:
-            # root = root / "scans_test"
-            root_scenes = sorted([path for path in root.iterdir() if path.is_dir()])
+            root = root / "scans_test"
+            root_scenes = sorted([path for path in root.iterdir()])
             self.scenes.extend(root_scenes)
 
         if len(cfg.scene_ids) == 0:
@@ -117,6 +108,7 @@ class CameraDatasetTNT(CameraDataset):
 
                 # depth_paths = self.get_data_paths("depth", sample)
                 image_paths = self.get_data_paths("color", scene_path)
+
                 sample_image = self.convert_images(image_paths[:1])[0]
 
                 intrinsics, _, extrinsics = self.convert_poses(
@@ -204,42 +196,44 @@ class CameraDatasetTNT(CameraDataset):
         img_shape: tuple[int, int], 
         depth_shape: tuple[int, int] = (1, 1)
     ):
-        poses_dir = scan_dir / "sparse" / "0"
-        
-        images = read_extrinsics_binary(poses_dir / "images.bin")
-        cameras = read_intrinsics_binary(poses_dir / "cameras.bin")
-        img_ids = sorted([im.id for im in images.values()])
+        poses_dir = scan_dir / "data" / "pose"
+        poses_files = sorted(poses_dir.glob("*.*"), key=cls.get_order)
+        b = len(poses_files)
 
-        color_intrinsics = torch.zeros((len(img_ids), 3, 3))
-        color_intrinsics[:, 2, 2] = 1.0
-        poses = torch.zeros((len(img_ids), 4, 4))
-        poses[:, 3, 3] = 1.0
+        color_intrinsics_path = scan_dir / "data" / "intrinsic" / "intrinsic_color.txt"
+        depth_intrinsics_path = scan_dir / "data" / "intrinsic" / "intrinsic_depth.txt"
 
-        for order, img_id in enumerate(img_ids):
-            img = images[img_id]
-            cam = cameras[img.camera_id]
+        color_intrinsics = torch.from_numpy(np.loadtxt(color_intrinsics_path))[:3, :3]
+        depth_intrinsics = torch.from_numpy(np.loadtxt(depth_intrinsics_path))[:3, :3]
 
-            rotmat = qvec2rotmat(img.qvec)
-            tvec = img.tvec
-            c2w = getView2World(rotmat, tvec)
-            
-            # For pinhole cameras, cam.params will be (fx, fy, cx, cy).
-            if cam.model != "PINHOLE":
-                print(f"Expected pinhole camera, but got {cam.model}")
+        # Normalize intrinsics to adjust with Re10K data ingestion
+        color_intrinsics[0, 0] /= img_shape[1]
+        color_intrinsics[1, 1] /= img_shape[0]
+        color_intrinsics[0, 2] /= img_shape[1]
+        color_intrinsics[1, 2] /= img_shape[0]
 
-            H, W = cam.height, cam.width
-            fx, fy, cx, cy = cam.params
+        depth_intrinsics[0, 0] /= depth_shape[1]
+        depth_intrinsics[1, 1] /= depth_shape[0]
+        depth_intrinsics[0, 2] /= depth_shape[1]
+        depth_intrinsics[1, 2] /= depth_shape[0]
 
-            color_intrinsics[order, 0, 0] = fx / W
-            color_intrinsics[order, 1, 1] = fy / H
-            color_intrinsics[order, 0, 2] = cx / W
-            color_intrinsics[order, 1, 2] = cy / H
+        color_intrinsics = repeat(color_intrinsics, "h w -> b h w", b=b)
+        depth_intrinsics = repeat(depth_intrinsics, "h w -> b h w", b=b)
 
-            poses[order] = c2w
+        poses = []
+
+        for file in poses_files:
+            pose = np.loadtxt(file)
+            pose = torch.from_numpy(pose)
+            # pose[:3, 1] *= -1
+            # pose[:3, 2] *= -1
+            poses.append(pose)
+
+        poses = torch.stack(poses)
 
         return (
             color_intrinsics.type(torch.float32), 
-            None, 
+            depth_intrinsics.type(torch.float32), 
             poses.type(torch.float32)       # This is actually c2w matrix
         )
     
@@ -264,11 +258,7 @@ class CameraDatasetTNT(CameraDataset):
     
     @classmethod
     def get_data_paths(cls, data_type: Literal['color', 'depth'], scan_dir: Path):
-        if data_type == "color":
-            image_dir = scan_dir / "images"
-        elif data_type == "depth":
-            raise NotImplementedError("Depth data is not supported yet.")
-        
+        image_dir = scan_dir / "data" / data_type
         image_files = sorted(image_dir.glob("*.*"), key=cls.get_order)
         return image_files
     

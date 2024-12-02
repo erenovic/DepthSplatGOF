@@ -25,12 +25,11 @@ with install_import_hook(
     from src.logging import cyan
     from src.global_cfg import set_cfg
     
-    from src.dataset.camera import Camera, patch_shim
-    from src.dataset.camera_dataset import CameraDataset
+    from src.dataset.camera_datasets.camera import Camera, patch_shim
+    from src.dataset.camera_datasets.camera_dataset import CameraDataset
     from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
     from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.model.types import Gaussians
-    from src.gof_binding.load_save_utils import load_model
     from src.dataset import get_dataset
     from src.visualization.layout import hcat, vcat, add_border
     from src.visualization.annotation import add_label

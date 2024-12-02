@@ -2,22 +2,16 @@ from dataclasses import dataclass
 from typing import Literal, Optional
 from pathlib import Path
 import torch
-from torch.utils.data import IterableDataset
 import torchvision.transforms as tf
 from jaxtyping import Float, UInt8
 from torch import Tensor
-from PIL import Image
-from io import BytesIO
 import json
 
-from .dataset import DatasetCfgCommon
-from .dataset_re10k import DatasetRE10k
-from .types import Stage
-from .view_sampler import ViewSampler
-from .view_sampler.view_sampler_evaluation import ViewSamplerEvaluation
-from .camera import Camera
-from .shims.crop_shim import rescale_and_crop
-from ..geometry.projection import get_fov
+from ..dataset import DatasetCfgCommon
+from ..dataset_re10k import DatasetRE10k
+from ..types import Stage
+from ..view_sampler import ViewSampler
+from src.geometry.projection import get_fov
 from src.dataset.view_sampler.adaptive_sampling import sample_views
 from src.logging import cyan
 from .camera_dataset import CameraDataset

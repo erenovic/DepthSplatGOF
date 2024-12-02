@@ -23,7 +23,6 @@ with install_import_hook(
     from src.global_cfg import set_cfg
     
     from src.dataset.camera import patch_shim
-    from src.gof_binding.load_save_utils import load_model
     from src.dataset import get_dataset
     from src.surfacing.extract_mesh_tsdf import tsdf_fusion
 
@@ -70,7 +69,8 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         torch.cuda.synchronize()
         mesh_time = time.time()
 
-        depths = np.load(save_dir.parent / "depths.npy")
+        depths: np.ndarray = np.load(save_dir.parent / "depths.npy")
+        print(cyan(f"Depths have shape: {depths.shape}"))
 
         mesh_path = tsdf_fusion(
             render_path=save_dir,

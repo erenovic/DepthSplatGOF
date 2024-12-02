@@ -17,6 +17,7 @@ def reflect_views(views: AnyViews) -> AnyViews:
     return {
         **views,
         "image": views["image"].flip(-1),
+        "depth": views["depth"].flip(-1) if views["depth"] is not None else None,
         "extrinsics": reflect_extrinsics(views["extrinsics"]),
     }
 

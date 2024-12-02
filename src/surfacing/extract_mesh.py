@@ -9,7 +9,7 @@ import numpy as np
 import trimesh
 from einops import einsum
 
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from tetranerf.utils.extension import cpp
 from src.surfacing.utils.tetmesh import marching_tetrahedra
 from src.model.decoder.gof_render import integrate

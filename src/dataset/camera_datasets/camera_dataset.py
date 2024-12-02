@@ -8,7 +8,7 @@ from torchvision import transforms as tf
 from abc import ABC, abstractmethod
 
 from src.dataset.shims.crop_shim import rescale_and_crop
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.dataset.view_sampler import ViewSampler
 from src.dataset.types import Stage
 

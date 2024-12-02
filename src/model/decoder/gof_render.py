@@ -19,7 +19,7 @@ from typing import Dict
 from torch import Tensor
 
 from src.geometry.projection import get_fov, get_projection_matrix
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.model.types import Gaussians
 
 def render(

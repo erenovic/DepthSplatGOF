@@ -16,7 +16,7 @@ import open3d as o3d
 # import open3d.cpu.pybind.core as o3c
 import math
         
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.logging import cyan
 from jaxtyping import Float
 from numpy import ndarray

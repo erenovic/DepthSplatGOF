@@ -12,11 +12,11 @@ from einops import repeat
 from jaxtyping import Float
 from torch import Tensor
 
-from .dataset import DatasetCfgCommon
-from .types import Stage
-from .view_sampler import ViewSampler
+from ..dataset import DatasetCfgCommon
+from ..types import Stage
+from ..view_sampler import ViewSampler
 from .camera import Camera
-from .shims.crop_shim import rescale_and_crop
+from ..shims.crop_shim import rescale_and_crop
 
 from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan

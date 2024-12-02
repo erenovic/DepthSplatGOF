@@ -26,7 +26,7 @@ from src.gof_binding.scene.gaussian_model import GaussianModel
 from src.config.finetuning_config import FinetuningCfg
 from src.gof_binding.utils.loss_utils import l1_loss, ssim, psnr
 from src.model.decoder.gof_render import render
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.loss.loss_depth_normal_consistency import LossDepthNormalConsistency
 from src.visualization.vis_depth import viz_depth_tensor
 from src.visualization.color_map import apply_color_map_to_image

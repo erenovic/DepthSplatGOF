@@ -9,7 +9,7 @@ import torch
 
 from src.dataset.colmap_utils.colmap_loader import rotmat2qvec
 from src.model.types import Gaussians
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.viser_viewer.client import ClientThread, ViewerOutput
 from viser import ClientHandle
 

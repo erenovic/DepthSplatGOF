@@ -6,10 +6,10 @@ from einops import rearrange, repeat
 from jaxtyping import Float
 from torch import Tensor, nn
 
-from ...dataset.camera import Camera
-from ...dataset.shims.patch_shim import apply_patch_shim
-from ...dataset.types import BatchedExample, DataShim
-from ...geometry.projection import sample_image_grid
+from src.dataset.camera_datasets.camera import Camera
+from src.dataset.shims.patch_shim import apply_patch_shim
+from src.dataset.types import BatchedExample, DataShim
+from src.geometry.projection import sample_image_grid
 from ..types import Gaussians
 from .common.gaussian_adapter import GaussianAdapter, GaussianAdapterCfg
 from .encoder import Encoder

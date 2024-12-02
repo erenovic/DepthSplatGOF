@@ -9,11 +9,11 @@ import torch.nn.functional as F
 
 from ...dataset import DatasetCfg
 from ..types import Gaussians
-from .cuda_splatting import DepthRenderingMode, render_cuda, render_depth_cuda
+from .cuda_splatting import DepthRenderingMode, render_depth_cuda
 from .decoder import Decoder, DecoderOutput
 
 from .gof_render import render
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 
 
 @dataclass

@@ -6,7 +6,7 @@ from jaxtyping import Float, Bool, UInt16
 import torch
 from torch import Tensor
 import numpy as np
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.logging import cyan
 from src.gof_binding.utils.general_utils import inverse_sigmoid
 

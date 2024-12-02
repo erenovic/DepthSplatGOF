@@ -1,7 +1,7 @@
 defaults:
   - dataset: re10k
 
-ply_dir: null
+scene_dir: null
 sh_degree: 4
 
 dataset:

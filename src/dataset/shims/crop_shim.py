@@ -68,7 +68,7 @@ def rescale_and_crop(
 ) -> tuple[
     Float[Tensor, "*#batch c h_out w_out"],  # updated images
     Float[Tensor, "*#batch 3 3"],  # updated intrinsics
-    Float[Tensor, "*#batch 1 h_out w_out"] | None,  # updated masks
+    Float[Tensor, "*#batch h_out w_out"] | None,  # updated masks
     Float[Tensor, "*#batch h_out w_out"] | None,  # updated depths
 ]:
     *_, h_in, w_in = images.shape
@@ -114,11 +114,23 @@ def apply_crop_shim_to_views(views: AnyViews, shape: tuple[int, int]) -> AnyView
         depths=views.get("depth", None), 
         masks=views.get("mask", None)
     )
-    return {
+    output = {
         **views,
         "image": images,
         "intrinsics": intrinsics,
     }
+    
+    if depths is not None: 
+        output["depth"] = depths
+    else:
+        output.pop("depth", None)
+    
+    if masks is not None: 
+        output["mask"] = masks
+    else:
+        output.pop("mask", None)
+
+    return output
 
 
 def apply_crop_shim(example: AnyExample, shape: tuple[int, int]) -> AnyExample:

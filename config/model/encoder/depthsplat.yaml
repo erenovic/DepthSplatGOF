@@ -16,6 +16,7 @@ gaussians_per_pixel: 1
 gaussian_adapter:
   gaussian_scale_min: 0.5
   gaussian_scale_max: 15.0
+  scale_multiplier: 0.1
   sh_degree: 4
 
 d_feature: 128

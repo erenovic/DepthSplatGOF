@@ -7,7 +7,7 @@ import cv2
 import re
 import torch
 import torchvision.transforms as tf
-from einops import repeat
+from einops import repeat, einsum, rearrange
 from jaxtyping import Float
 from PIL import Image
 from torch import Tensor
@@ -21,7 +21,8 @@ from .types import Stage
 from .view_sampler import ViewSampler
 from src.logging import cyan
 from src.dataset.view_sampler.adaptive_sampling import sample_views
-from src.dataset.dtu_preprocessing import scale_camera_params, read_pfm
+from src.dataset.dtu_preprocessing import calculate_scale_matrix, read_pfm, load_K_Rt_from_P
+from src.geometry.projection import homogenize_points, sample_image_grid
 
 
 @dataclass
@@ -78,12 +79,11 @@ class DatasetDTU(IterableDataset):
 
         self.num_all_imgs = 49
         self.metas, self.ref_src_pairs = self.build_metas()
-        self.extrinsics, intrinsics, self.near_fars = self.load_cam_info(self.num_all_imgs)
-        self.intrinsics = intrinsics[:, :3, :3]
+        self.extrinsics, self.intrinsics, self.near_fars = self.load_cam_info(self.num_all_imgs)
         # self.extrinsics = torch.inverse(self.extrinsics)
         
         self.build_remap([x for x in range(self.num_all_imgs)])
-
+        
         # if self.cfg.overfit_to_scene is not None:
         #     chunk_path = self.index[self.cfg.overfit_to_scene]
         #     self.chunks = [chunk_path] * len(self.chunks)
@@ -190,10 +190,25 @@ class DatasetDTU(IterableDataset):
             #         near_fars=near_fars, depths=depths, factor=1.1
             #     )
 
-            # self.calculate_scale_matrix(
+            # scale_matrix, scale_factor = calculate_scale_matrix(
             #     img_hw=(H, W), extrinsics=extrinsics, intrinsics=intrinsics,
-            #     near_fars=near_fars, depths=depths, factor=1.1
+            #     near_fars=near_fars, factor=1.1
             # )
+
+            # intrinsics, extrinsics, near_fars, depths = self.scale_camera_parameters(
+            #     intrinsics=intrinsics, extrinsics=extrinsics, depths=depths,
+            #     scale_matrix=scale_matrix, scale_factor=scale_factor
+            # )
+            # extrinsics = torch.inverse(extrinsics)
+            # intrinsics[:, 0] /= W
+            # intrinsics[:, 1] /= H
+
+            # xy_ray, _ = sample_image_grid((H, W), device=intrinsics.device)
+            # coordinates = rearrange(homogenize_points(xy_ray), "h w d -> (h w) d")
+            # directions = einsum(intrinsics.inverse(), coordinates, "v i j, r j -> v r i")
+            # directions = rearrange(directions, "v (h w) d -> v h w d", h=H, w=W)
+            # directions = directions / torch.linalg.norm(directions, dim=-1, keepdim=True)
+            # depths = depths / directions[..., 2] if depths[0] is not None else None
 
             extrinsics = torch.inverse(extrinsics)
             extrinsics[:, :3, 3] *= self.SCALING_FACTOR         # To adjust the scale of scene
@@ -201,7 +216,10 @@ class DatasetDTU(IterableDataset):
             intrinsics[:, 0] /= W
             intrinsics[:, 1] /= H
 
-            if isinstance(depths, list): depths = None
+            if isinstance(depths, list): 
+                depths = None
+            else:
+                depths = depths * self.SCALING_FACTOR
 
             # Skip the example if the field of view is too wide.
             if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
@@ -227,6 +245,7 @@ class DatasetDTU(IterableDataset):
                     "index": torch.tensor(target_indices, dtype=torch.int32),
                 },
                 "scene": scan,
+                # "scale_matrix": scale_matrix,
             }
 
             if self.stage == "train" and self.cfg.augment:
@@ -247,7 +266,7 @@ class DatasetDTU(IterableDataset):
             all_near_fars.append(near_far)
         
         all_extrinsics = torch.from_numpy(np.stack(all_extrinsics))
-        all_intrinsics = torch.from_numpy(np.stack(all_intrinsics))
+        all_intrinsics = torch.from_numpy(np.stack(all_intrinsics))[:, :3, :3]
         all_near_fars = torch.from_numpy(np.asarray(all_near_fars)).type(torch.float32)
         return all_extrinsics, all_intrinsics, all_near_fars
     
@@ -367,4 +386,38 @@ class DatasetDTU(IterableDataset):
                         metas += [(scan, light_idx, ref_view, src_views)]
 
         return metas, ref_src_pairs
+
+    def scale_camera_parameters(
+        self, 
+        intrinsics: Float[Tensor, "batch 3 3"],
+        extrinsics: Float[Tensor, "batch 4 4"],
+        depths: Float[Tensor, "batch height width"] | list[None],
+        scale_matrix: np.ndarray,
+        scale_factor: float
+    ):
+        new_near_fars = []
+        new_c2ws = []
+        new_depths_h = []
+        for intrinsic, extrinsic, depth in zip(intrinsics, extrinsics, depths):
+            P = intrinsic @ (extrinsic @ scale_matrix)[:3]
+            P = P[:3, :4]
+            
+            c2w = load_K_Rt_from_P(None, P.cpu().numpy())[1]
+            new_c2ws.append(torch.from_numpy(c2w))
+
+            camera_o = c2w[:3, 3]
+            dist = np.sqrt(np.sum(camera_o ** 2))
+            near = dist - 1
+            far = dist + 1
+            new_near_fars.append(torch.tensor([0.95 * near, 1.05 * far], dtype=torch.float32))
+            new_depths_h.append(depth * scale_factor if depth is not None else None)
+
+        if depth is not None:
+            depths_h = torch.stack(new_depths_h)
+        else:
+            depths_h = depths
+
+        c2ws, near_fars = torch.stack(new_c2ws), torch.stack(new_near_fars)
+
+        return intrinsics, c2ws, near_fars, depths_h
 

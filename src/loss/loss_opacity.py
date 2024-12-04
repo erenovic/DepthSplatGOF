@@ -57,8 +57,9 @@ class LossOpacityRegularization(
         else:
             weight = max_weight
 
-        opacities = torch.clamp(gaussians.opacities, self.EPS, 1 - self.EPS)
-        mean_abs_opacity = torch.mean(torch.abs(opacities))
-        return weight * (
-            torch.mean(torch.log(opacities) + torch.log(1 - opacities)) + 2 * mean_abs_opacity
-        )
+        # opacities = torch.clamp(gaussians.opacities, self.EPS, 1 - self.EPS)
+        # # mean_abs_opacity = torch.mean(torch.abs(opacities))
+        # return weight * (
+        #     torch.mean(torch.log(opacities) + torch.log(1 - opacities))
+        # )
+        return weight * torch.mean(torch.abs(gaussians.opacities))

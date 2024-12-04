@@ -1,8 +1,5 @@
-import numpy as np
 from pathlib import Path
-import glob
 import json
-from PIL import Image
 from jaxtyping import install_import_hook
 import json
 import torch
@@ -22,8 +19,8 @@ with install_import_hook(
     from src.global_cfg import set_cfg
     from src.logging import cyan
     from src.model.types import Gaussians
-    from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
-    from src.dataset.camera_dataset import CameraDataset
+    from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search, get_frustum_mask
+    from src.dataset.camera_datasets.camera_dataset import CameraDataset
     from src.dataset import get_dataset
     from gaussian_hierarchy import create_hierarchy_and_merge
 
@@ -106,8 +103,6 @@ def merge_gaussians(cfg_dict: DictConfig):
             tgt_cameras.extend(test_tgt_cameras)
             mesh_cameras.extend(test_mesh_cameras)
 
-            print(cyan(f"Adding {test_dir} Gaussians to full set of Gaussians"))
-
             estimated_gaussians_path = test_dir / "gaussians.ply"
 
             gaussians = Gaussians.load_ply(
@@ -115,9 +110,24 @@ def merge_gaussians(cfg_dict: DictConfig):
                 path=estimated_gaussians_path,
                 device=torch.device("cuda")
             )
+
+            means = gaussians.means[0]
+            mask = get_frustum_mask(
+                means, 
+                view_ids=None, 
+                cameras=test_ctxt_cameras, 
+                near=test_ctxt_cameras[0].znear.item(),
+                far=test_ctxt_cameras[0].zfar.item()
+            )
+            mask_indices = torch.where(mask)[0]
+            gaussians = gaussians.subsample(mask_indices)
+
+            print(cyan(f"Adding {len(gaussians)} Gaussians from {scene_id_full}"))
             scene_gaussians.merge(gaussians)
 
+        print(cyan(f"Merged {len(scene_gaussians)} Gaussians"))
         scene_gaussians = create_hierarchy_and_merge(scene_gaussians, depth=1)
+
         scene_gaussians.export_ply(full_scene_dir / "merged_gaussians.ply")
 
         ctxt_cameras = list({camera.uid: camera for camera in ctxt_cameras}.values())

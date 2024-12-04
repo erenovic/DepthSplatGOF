@@ -29,6 +29,7 @@ def tsdf_fusion(
     render_path: Path, 
     views: list[Camera], 
     depths: Float[ndarray, "views height width"],
+    use_gpu: bool = True
 ) -> Path:
     makedirs(render_path, exist_ok=True)
 
@@ -48,7 +49,7 @@ def tsdf_fusion(
         vol_bnds[:, 0] = np.minimum(vol_bnds[:, 0], np.amin(view_frust_pts, axis=1))
         vol_bnds[:, 1] = np.maximum(vol_bnds[:, 1], np.amax(view_frust_pts, axis=1))
 
-    tsdf_vol = TSDFVolume(vol_bnds, voxel_size=1.5, margin=3)
+    tsdf_vol = TSDFVolume(vol_bnds, voxel_size=1.5, margin=3, use_gpu=use_gpu)
 
     for view_idx, view in enumerate(tqdm(views, desc="Rendering progress")):
         depth = depths[view_idx] * 200.0

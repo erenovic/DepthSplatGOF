@@ -2,16 +2,14 @@ import torch
 import hydra
 from omegaconf import DictConfig
 from jaxtyping import install_import_hook
-from typing import Dict
 from pathlib import Path
-from PIL import Image
-from einops import rearrange
 from os import makedirs
 import warnings
 import numpy as np
 import json
 import time
 import trimesh
+from einops import rearrange, einsum
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -22,9 +20,10 @@ with install_import_hook(
     from src.logging import cyan
     from src.global_cfg import set_cfg
     
-    from src.dataset.camera import patch_shim
+    from src.dataset.camera_datasets.camera import patch_shim
     from src.dataset import get_dataset
     from src.surfacing.extract_mesh_tsdf import tsdf_fusion
+    from src.geometry.projection import sample_image_grid, homogenize_points
 
 
 @torch.no_grad()
@@ -36,7 +35,7 @@ with install_import_hook(
 def extract_and_save_meshes(cfg_dict: DictConfig):
     cfg = load_typed_root_config(cfg_dict)
     set_cfg(cfg_dict)
-
+    
     iteration = int(Path(cfg.meshing.model_path).stem.split("_")[-1])    
     root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
     
@@ -72,10 +71,21 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         depths: np.ndarray = np.load(save_dir.parent / "depths.npy")
         print(cyan(f"Depths have shape: {depths.shape}"))
 
+        # # Depths were normalized with z dimension, now normalize them with norm instead of z
+        # # Get camera-space ray directions.
+        # H, W = ctxt_cameras[0].image_height, ctxt_cameras[0].image_width
+        # intrinsics = torch.stack([camera.intrinsics for camera in ctxt_cameras], dim=0)
+        # xy_ray, _ = sample_image_grid((H, W), device=intrinsics.device)
+        # coordinates = rearrange(homogenize_points(xy_ray), "h w d -> (h w) d")
+        # directions = einsum(intrinsics.inverse(), coordinates, "v i j, r j -> v r i")
+        # directions = rearrange(directions, "v (h w) d -> v h w d", h=H, w=W)
+        # depths = depths * (directions[..., -1] / directions.norm(dim=-1)).cpu().numpy()
+
         mesh_path = tsdf_fusion(
             render_path=save_dir,
             views=ctxt_cameras,
-            depths=depths
+            depths=depths,
+            use_gpu=True
         )
 
         torch.cuda.synchronize()

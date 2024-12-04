@@ -4,9 +4,9 @@
 ### Note: --gres=gpu:x should equal to ntasks-per-node
 #SBATCH --job-name=trainjob_scratch
 #SBATCH --nodes=1               # should match with trainer.num_nodes
-#SBATCH --ntasks-per-node=2
-#SBATCH --gpus=rtx_4090:2
-#SBATCH --ntasks=2
+#SBATCH --ntasks-per-node=4
+#SBATCH --gpus=rtx_4090:4
+#SBATCH --ntasks=4
 #SBATCH --cpus-per-task=4
 #SBATCH --mem-per-cpu=5g
 #SBATCH --gres=gpumem:24g        # gpu per node
@@ -45,7 +45,7 @@ echo "CUDA_VISIBLE_DEVICES: $CUDA_VISIBLE_DEVICES"
 python --version
 nvcc --version
 
-srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
+srun --gpus=4 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=4 \
     python -m src.main +experiment=re10k \
         data_loader.train.batch_size=3 \
         dataset.test_chunk_interval=10 \
@@ -57,10 +57,11 @@ srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
         model.encoder.feature_upsampler_channels=64 \
         model.encoder.return_depth=true \
         optimizer.disable_depth_predictor_optimization=false \
-        checkpointing.load=outputs/2024-11-25/01-17-58/checkpoints/epoch_3-step_80000.ckpt \
+        checkpointing.load=outputs/2024-11-28/00-10-11/checkpoints/epoch_2-step_50000.ckpt \
         loss=[mse,lpips,smoothness,depth_normal_consistency,opacity_reg] \
         wandb.project=depthsplat \
-        wandb.name=opacity_reg_mvsplat_scale
+        wandb.name=multiplier_1 \
+        output_dir=outputs/2024-11-28/00-10-11
 
         # output_dir=outputs/2024-10-31/03-28-54
         # checkpointing.pretrained_model=outputs/2024-10-31/03-28-54/checkpoints/epoch_1-step_30000.ckpt \

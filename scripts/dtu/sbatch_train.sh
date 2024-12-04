@@ -47,7 +47,9 @@ nvcc --version
 
 srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
     python -m src.main +experiment=dtu \
-        data_loader.train.batch_size=3 \
+        data_loader.train.batch_size=4 \
+        dataset.name=dtu \
+        dataset.view_sampler.num_target_views=1 \
         dataset.test_chunk_interval=10 \
         trainer.max_steps=300000 \
         train.no_log_projections=true \
@@ -61,5 +63,5 @@ srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
         loss=[mse,lpips,smoothness,depth_normal_consistency] \
         loss.depth_normal_consistency.apply_after_step=0 \
         wandb.project=depthsplat_dtu \
-        wandb.name=dtu_try
+        wandb.name=unit_z_rays
         

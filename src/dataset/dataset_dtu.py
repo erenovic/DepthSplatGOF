@@ -1,15 +1,14 @@
-import json
 from dataclasses import dataclass
-from functools import cached_property
-from io import BytesIO
 from pathlib import Path
 from typing import Literal, Optional, Callable
 
 import numpy as np
+import cv2
+import re
 import torch
 import torchvision.transforms as tf
-from einops import rearrange, repeat
-from jaxtyping import Float, UInt8
+from einops import repeat
+from jaxtyping import Float
 from PIL import Image
 from torch import Tensor
 from torch.utils.data import IterableDataset
@@ -22,6 +21,7 @@ from .types import Stage
 from .view_sampler import ViewSampler
 from src.logging import cyan
 from src.dataset.view_sampler.adaptive_sampling import sample_views
+from src.dataset.dtu_preprocessing import scale_camera_params, read_pfm
 
 
 @dataclass
@@ -80,16 +80,23 @@ class DatasetDTU(IterableDataset):
         self.metas, self.ref_src_pairs = self.build_metas()
         self.extrinsics, intrinsics, self.near_fars = self.load_cam_info(self.num_all_imgs)
         self.intrinsics = intrinsics[:, :3, :3]
-        self.extrinsics = torch.inverse(self.extrinsics)
+        # self.extrinsics = torch.inverse(self.extrinsics)
         
         self.build_remap([x for x in range(self.num_all_imgs)])
 
         # if self.cfg.overfit_to_scene is not None:
         #     chunk_path = self.index[self.cfg.overfit_to_scene]
         #     self.chunks = [chunk_path] * len(self.chunks)
-        # if self.stage == "test":
-        #     # testing on a subset for fast speed
-        #     self.chunks = self.chunks[::cfg.test_chunk_interval]
+        
+        if self.stage == "test":
+            # testing on DTU_TEST samples (taken view ids from VolRecon, 23, 24, 33)
+            updated_metas = []
+            light_idx = 3
+            for scan_id in self.view_sampler.index.keys():
+                updated_metas.append(
+                    (scan_id, light_idx, -1, []) # -1 and [] are dummy values
+                )
+            self.metas = updated_metas
 
     def build_remap(self, allview_ids: list[int]):
         self.remap = np.zeros(np.max(allview_ids) + 1).astype('int')
@@ -118,28 +125,45 @@ class DatasetDTU(IterableDataset):
         for meta in self.metas:
             scan, light_idx, ref_view, src_views = meta
 
-            # ctxt_view_ids = self.shuffle(src_views)[:self.view_sampler.num_context_views]
-            # tgt_view_ids = [ref_view]
+            # All this part is for the view sampler ################
+            if self.stage not in ("test"):
+                shuffled_src_views = self.shuffle(src_views)
+                context_indices = shuffled_src_views[:self.view_sampler.num_context_views]
+                target_indices = [ref_view]
 
-            # ctxt_view_ids = src_view_ids[:self.view_sampler.num_context_views]
-            # tgt_view_candidates = sample_views(self.extrinsics, ctxt_view_ids)
-            # tgt_view_ids = [x for x in tgt_view_candidates if x not in ctxt_view_ids]
-            # tgt_view_ids = self.shuffle(tgt_view_ids)[
-            #     :self.view_sampler.num_target_views
-            # ]
-            context_indices, target_indices = self.view_sampler.sample(
-                scan,               # Dummy
-                self.extrinsics,
-                self.intrinsics,    # Dummy
-            )
-            context_indices = context_indices.tolist()
-            target_indices = target_indices.tolist()
+                tgt_view_candidates = sample_views(self.extrinsics, context_indices)
+                additional_tgt_view_ids = [x for x in tgt_view_candidates if x not in context_indices]
+                additional_tgt_view_ids = self.shuffle(additional_tgt_view_ids)
 
-            all_ids = context_indices + target_indices
-            # extrinsics, intrinsics = self.convert_poses(view_paths)
-            extrinsics = self.extrinsics[self.remap[all_ids]]
-            intrinsics = self.intrinsics[self.remap[all_ids]]
-            near_fars = self.near_fars[self.remap[all_ids]]
+                additional_tgt_view_ids = list(
+                    set(additional_tgt_view_ids) - set(target_indices + context_indices)
+                )
+
+                if len(target_indices) < self.view_sampler.num_target_views:
+                    target_indices += additional_tgt_view_ids[
+                        :self.view_sampler.num_target_views - len(target_indices)
+                    ]
+                
+                if len(target_indices) < self.view_sampler.num_target_views:
+                    missing = self.view_sampler.num_target_views - len(target_indices)
+                    target_indices += shuffled_src_views[
+                        self.view_sampler.num_context_views : self.view_sampler.num_context_views + missing
+                    ]
+
+                all_ids = context_indices + target_indices
+                all_ids = (self.remap[all_ids]).tolist()
+
+            else:
+                context_indices, target_indices = self.view_sampler.sample(
+                    scan,
+                    extrinsics=self.extrinsics,
+                    intrinsics=self.intrinsics,
+                )
+                context_indices = context_indices.tolist()
+                target_indices = target_indices.tolist()
+
+                all_ids = context_indices + target_indices
+            ########################################################
 
             # Load the images.
             image_paths = [
@@ -151,10 +175,33 @@ class DatasetDTU(IterableDataset):
 
             H, W = images.shape[-2:]
 
+            extrinsics = self.extrinsics[all_ids]
+            intrinsics = self.intrinsics[all_ids]
+            near_fars = self.near_fars[all_ids]
+
+            depths = [None] * len(all_ids)
+
+            if self.stage != "test":
+                depths = self.load_depths(scan, all_ids)          # * self.SCALING_FACTOR
+
+            # if self.apply_scaling:
+            #     extrinsics, intrinsics, near_fars, depths, _ = scale_camera_params(
+            #         img_hw=(H, W), extrinsics=extrinsics, intrinsics=intrinsics, 
+            #         near_fars=near_fars, depths=depths, factor=1.1
+            #     )
+
+            # self.calculate_scale_matrix(
+            #     img_hw=(H, W), extrinsics=extrinsics, intrinsics=intrinsics,
+            #     near_fars=near_fars, depths=depths, factor=1.1
+            # )
+
+            extrinsics = torch.inverse(extrinsics)
             extrinsics[:, :3, 3] *= self.SCALING_FACTOR         # To adjust the scale of scene
             near_fars *= self.SCALING_FACTOR                    # To adjust the scale of scene
             intrinsics[:, 0] /= W
             intrinsics[:, 1] /= H
+
+            if isinstance(depths, list): depths = None
 
             # Skip the example if the field of view is too wide.
             if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
@@ -165,17 +212,19 @@ class DatasetDTU(IterableDataset):
                     "extrinsics": extrinsics[:len(context_indices)],
                     "intrinsics": intrinsics[:len(context_indices)],
                     "image": images[:len(context_indices)],
+                    "depth": depths[:len(context_indices)] if depths is not None else None,
                     "near": near_fars[:len(context_indices), 0],
                     "far": near_fars[:len(context_indices), 1],
-                    "index": torch.Tensor(context_indices),
+                    "index": torch.tensor(context_indices, dtype=torch.int32),
                 },
                 "target": {
                     "extrinsics": extrinsics[len(context_indices):],
                     "intrinsics": intrinsics[len(context_indices):],
                     "image": images[len(context_indices):],
+                    "depth": depths[len(context_indices):] if depths is not None else None,
                     "near": near_fars[len(context_indices):, 0],
                     "far": near_fars[len(context_indices):, 1],
-                    "index": torch.Tensor(target_indices),
+                    "index": torch.tensor(target_indices, dtype=torch.int32),
                 },
                 "scene": scan,
             }
@@ -224,6 +273,42 @@ class DatasetDTU(IterableDataset):
         intrinsics_[:3, :3] = intrinsics
 
         return intrinsics_, extrinsics, [depth_min, depth_max]
+
+    def load_depths(self, scan: str, ids: list[int]):
+        depths = []
+        
+        for vid in ids:
+            depth_filename = self.cfg.roots[0] / f"Depths/{scan}_train/depth_map_{vid:04d}.pfm"
+            depth = self.read_depth(depth_filename)
+            depth[np.isnan(depth)] = 0.0
+            depth = cv2.resize(depth, None, fx=4.0, fy=4.0, interpolation=cv2.INTER_LINEAR)
+            depth = torch.from_numpy(depth)
+            depths.append(depth)
+
+            # depth_filename = self.cfg.roots[0] / f"Depths_raw/{scan}/depth_map_{vid:04d}.pfm"
+            # depth = self.read_depth(depth_filename)
+            # depth = torch.from_numpy(depth)
+            # depths.append(depth)
+        
+        depths = torch.stack(depths)
+        
+        return depths
+    
+    @classmethod
+    def read_depth(cls, filename):
+        depth_h = np.array(read_pfm(filename)[0], dtype=np.float32)  # (1200, 1600)
+        # breakpoint()
+        # depth_h = cv2.resize(depth_h, None, fx=0.5, fy=0.5,
+        #                      interpolation=cv2.INTER_NEAREST)  # (600, 800)
+        # depth_h = depth_h[44:556, 80:720]  # (512, 640)
+        return depth_h
+
+    # def read_depth(self, filename):
+    #     depth_h = np.array(read_pfm(filename)[0], dtype=np.float32)  # (1200, 1600)
+    #     depth_h = cv2.resize(depth_h, None, fx=0.5, fy=0.5,
+    #                          interpolation=cv2.INTER_NEAREST)  # (600, 800)
+    #     depth_h = depth_h[44:556, 80:720]  # (512, 640)
+    #     return depth_h
 
     @classmethod
     def convert_images(cls, image_paths: list[Path]) -> Float[Tensor, "batch 3 height width"]:

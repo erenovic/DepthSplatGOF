@@ -38,6 +38,9 @@ class Camera(nn.Module):
             colmap_id: str, 
             extrinsics: Float[Tensor, "4 4"], 
             intrinsics: Float[Tensor, "3 3"], 
+            extrinsics_render_view: Float[Tensor, "4 4"],
+            intrinsics_render_view: Float[Tensor, "3 3"],
+            scale_matrix: Float[Tensor, "4 4"],
             image: Float[Tensor, "3 h w"],
             raw_image_shape: tuple[int, int],
             image_name: str, 
@@ -56,15 +59,18 @@ class Camera(nn.Module):
         self.colmap_id = colmap_id
         self.image_name = image_name
 
-        self.extrinsics = extrinsics   # C2W matrix! (not really extrinsics)
-        self.intrinsics = intrinsics
-
         try:
             self.data_device = data_device
         except Exception as e:
             print(e)
             print(f"[Warning] Custom device {data_device} failed, fallback to default cuda device" )
             self.data_device = torch.device("cuda")
+        
+        self.extrinsics = extrinsics.to(self.data_device)   # C2W matrix! (not really extrinsics)
+        self.intrinsics = intrinsics.to(self.data_device)
+        self.extrinsics_render_view = extrinsics_render_view.to(self.data_device)
+        self.intrinsics_render_view = intrinsics_render_view.to(self.data_device)
+        self.scale_matrix = scale_matrix.to(self.data_device)
 
         self.raw_image_shape = raw_image_shape
 
@@ -79,20 +85,20 @@ class Camera(nn.Module):
             # self.original_image *= torch.ones((1, self.image_height, self.image_width), device=self.data_device)
             self.gt_alpha_mask = None
 
-        self.zfar = far
-        self.znear = near
+        self.zfar = far.to(self.data_device)
+        self.znear = near.to(self.data_device)
 
         self.trans = trans
         self.scale = scale
 
-        fov_x, fov_y = get_fov(intrinsics.unsqueeze(0)).unbind(dim=-1)
+        fov_x, fov_y = get_fov(self.intrinsics.unsqueeze(0)).unbind(dim=-1)
 
         self.FoVx = fov_x.item()
         self.FoVy = fov_y.item()
 
         projection_matrix = get_projection_matrix(self.znear, self.zfar, fov_x, fov_y)
         projection_matrix = rearrange(projection_matrix, "b i j -> b j i")
-        view_matrix = rearrange(extrinsics.inverse(), "i j -> j i")
+        view_matrix = rearrange(self.extrinsics.inverse(), "i j -> j i")
         full_projection = (view_matrix.unsqueeze(0) @ projection_matrix)[0]
 
         self.camera_center = self.extrinsics[:3, 3]
@@ -228,8 +234,13 @@ def patch_shim(cams: list[Camera], patch_size: int) -> list[Camera]:
 
         # Adjust the intrinsics to account for the cropping.
         new_intrinsics = cam.intrinsics.clone()
-        new_intrinsics[0, 0] *= w / w_new
-        new_intrinsics[1, 1] *= h / h_new
+        new_intrinsics[0, 2] -= col
+        new_intrinsics[1, 2] -= row
+
+        # Adjust the intrinsics to account for the cropping.
+        new_render_view_intrinsics = cam.intrinsics_render_view.clone()
+        new_render_view_intrinsics[0] -= col
+        new_render_view_intrinsics[1] -= row
 
         new_cams.append(
             Camera(
@@ -243,6 +254,9 @@ def patch_shim(cams: list[Camera], patch_size: int) -> list[Camera]:
                 image=new_original_image,
                 extrinsics=cam.extrinsics,
                 intrinsics=new_intrinsics,
+                extrinsics_render_view=cam.extrinsics_render_view,
+                intrinsics_render_view=new_render_view_intrinsics,
+                scale_matrix=cam.scale_matrix,
                 gt_alpha_mask=cam.gt_alpha_mask
             )
         )

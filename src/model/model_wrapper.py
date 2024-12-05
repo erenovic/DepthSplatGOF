@@ -149,9 +149,6 @@ class ModelWrapper(LightningModule):
 
         # This is used for testing.
         self.benchmarker = Benchmarker()
-        self.depth_loss = LossDepth( 
-            LossDepthCfgWrapper(depth_loss=LossDepthCfg(weight=1.0))
-        )
         self.eval_cnt = 0
 
         if self.test_cfg.compute_scores:

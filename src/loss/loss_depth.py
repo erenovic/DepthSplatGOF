@@ -35,12 +35,16 @@ class LossDepth(Loss[LossDepthCfg, LossDepthCfgWrapper]):
         
         if "depth" not in batch["context"]: return 0.0
 
-        delta = depth - batch["context"]["depth"]
+        depth_gt = batch["context"]["depth"]
+        mask_depth = (
+            (depth_gt>=1.e-8) & 
+            (depth_gt>=batch["context"]['near'][:,0:1, None, None]) & 
+            (depth_gt<=batch["context"]['far'][:,1:2, None, None])
+        )
+        delta = depth[mask_depth] - depth_gt[mask_depth]
 
         if valid_depth_mask is not None and valid_depth_mask.max() > 0.5 and valid_depth_mask.min() < 0.5:
             delta = delta[~valid_depth_mask]
-        else:
-            delta = delta[batch["context"]["depth"] > 0.1]
 
         if clamp_large_error > 0:
             valid_mask = (delta ** 2) < clamp_large_error

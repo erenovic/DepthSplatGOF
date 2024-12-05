@@ -327,6 +327,16 @@ class ModelWrapper(LightningModule):
                     self.global_step,
                     valid_depth_mask=valid_depth_mask,
                 )
+            elif loss_fn.name == "depth_loss":
+                loss: Tensor = loss_fn.forward(
+                    output,
+                    pred_depths,
+                    batch,
+                    gaussians,
+                    self.global_step,
+                    clamp_large_error=-1.,
+                    valid_depth_mask=None
+                )
             else:
                 loss: Tensor = loss_fn.forward(
                     output,
@@ -340,19 +350,6 @@ class ModelWrapper(LightningModule):
 
             # if (batch_idx % self.train_cfg.print_log_every_n_steps == 0) and loss.requires_grad:
             #     self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
-
-        self.log(
-            "info/depth_l1",
-            self.depth_loss.forward(
-                output,
-                pred_depths,
-                batch,
-                gaussians,
-                self.global_step,
-                clamp_large_error=-1.,
-                valid_depth_mask=None
-            )
-        )
 
         # color loss on intermediate output
         if supervise_intermediate_depth:
@@ -475,6 +472,16 @@ class ModelWrapper(LightningModule):
                             gaussians,
                             self.global_step,
                             valid_depth_mask=valid_depth_mask,
+                        )
+                    elif loss_fn.name == "depth_loss":
+                        loss: Tensor = loss_fn.forward(
+                            output_intermediate,
+                            pred_depths_intermediate,
+                            batch,
+                            gaussians,
+                            self.global_step,
+                            clamp_large_error=-1.,
+                            valid_depth_mask=None
                         )
                     else:
                         loss = loss_fn.forward(

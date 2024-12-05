@@ -21,7 +21,7 @@ class LossDepthCfgWrapper:
 
 
 class LossDepth(Loss[LossDepthCfg, LossDepthCfgWrapper]):
-    @torch.no_grad()
+
     def forward(
         self,
         prediction: DecoderOutput,

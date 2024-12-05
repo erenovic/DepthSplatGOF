@@ -14,10 +14,13 @@ from .camera_datasets.camera_dataset_dtu_test import CameraDatasetDTUTest, Camer
 from .types import Stage
 from .view_sampler import get_view_sampler
 
+from .volrecon_dataset_dtu import MVSDataset
+
 DATASETS: dict[str, Dataset] = {
     "re10k": DatasetRE10k,
     "dl3dv": DatasetDL3DV,
     "dtu": DatasetDTU,
+    # "dtu": MVSDataset,
     "camera_re10k": CameraDatasetRE10k,
     "camera_dl3dv": CameraDatasetDL3DV,
     "camera_scannet": CameraDatasetScannet,
@@ -52,4 +55,4 @@ def get_dataset(
         cfg.cameras_are_circular,
         step_tracker,
     )
-    return DATASETS[cfg.name](cfg, stage, view_sampler)
+    return DATASETS[cfg.name](cfg=cfg, stage=stage, view_sampler=view_sampler)

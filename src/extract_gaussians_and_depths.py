@@ -265,9 +265,23 @@ def extract_gaussians_and_depths(cfg_dict: DictConfig):
         )
 
         depths = visualization_dump["depth"][0].squeeze(-1).squeeze(-1)  # [B, V, H, W]
+        depths *= ctxt_cameras[0].scale_matrix[0, 0]
 
         # Save depths as a numpy file
-        np.save(save_dir.parent / "depths.npy", depths.cpu().numpy())
+        np.save(
+            save_dir.parent / "depths.npy", 
+            {
+                "depths": depths.cpu().numpy(),
+                "extrinsics": torch.stack(
+                    [camera.extrinsics_render_view for camera in ctxt_cameras]
+                ).cpu().numpy(),
+                "intrinsics": torch.stack(
+                    [camera.intrinsics_render_view for camera in ctxt_cameras]
+                ).cpu().numpy(),
+                "img_ids": [camera.uid for camera in ctxt_cameras],
+                "img_shape": (ctxt_cameras[0].image_height, ctxt_cameras[0].image_width)
+            }
+        )
         
         assert len(psnr) == len(ssim) == len(lpips), \
             "Different number of PSNR, SSIM, and LPIPS values"

@@ -62,13 +62,13 @@ def evaluate_mesh(cfg_dict: DictConfig):
                 with open(mesh_info_path, "r") as f:
                     extraction_details = json.load(f)
 
-                context_view_ids = extraction_details["context_indices"]
-                near = extraction_details["near"]
-                far = extraction_details["far"]
-                image_shape = tuple(extraction_details["image_shape"])
+                context_view_ids = extraction_details["img_ids"]
+                # near = extraction_details["near"]
+                # far = extraction_details["far"]
+                image_shape = tuple(extraction_details["img_shape"])
                 
                 print(cyan(f"Context view ids: {context_view_ids}"))
-                print(cyan(f"Near: {near}, Far: {far}"))
+                # print(cyan(f"Near: {near}, Far: {far}"))
                 print(cyan(f"Image shape: {image_shape}"))
             
                 if dataset == "scannet":

@@ -139,7 +139,7 @@ class DTUMeshEvaluator(MeshEvaluator):
         imgs_idx: list[int],
         extrinsics: torch.Tensor | None,
         intrinsics: torch.Tensor | None,
-        img_shape: tuple[int, int]
+        img_shape: tuple[int, int] | None
     ) -> Path:
         clean_mesh_path = self.save_dir / "cleaned.ply"
         final_mesh_path = self.save_dir / "cleaned_final.ply"

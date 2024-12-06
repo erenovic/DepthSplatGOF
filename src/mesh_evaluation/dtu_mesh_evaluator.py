@@ -18,7 +18,7 @@ from src.mesh_evaluation.dtu_eval.dtu_mesh_cleaning_utils import (
 
 
 class DTUMeshEvaluator(MeshEvaluator):
-    def __init__(self, cfg, estimation_path: Path, set_idx: int = 0):
+    def __init__(self, cfg, estimation_path: Path, set_idx: str):
         super().__init__(cfg, save_dir=estimation_path.parent)
         
         self.estimated_mesh: trimesh.Trimesh = trimesh.load(estimation_path)
@@ -27,7 +27,7 @@ class DTUMeshEvaluator(MeshEvaluator):
         self.to_tensor = tf.ToTensor()
         self.calibration_dir = Path("datasets/dtu_gof/Calibration/cal18")
         self.stl_dir = Path("datasets/dtu_gof/Points/stl")
-        self.DTU_DIR = Path(f"datasets/DTU_TEST/set{set_idx}")
+        self.DTU_DIR = Path(f"datasets/DTU_TEST/{set_idx}")
 
     def set_stl_pcd(self, stl_path: Path):
 

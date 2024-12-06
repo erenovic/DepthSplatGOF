@@ -15,6 +15,7 @@ import time
 import matplotlib.pyplot as plt
 import open3d as o3d
 import trimesh
+import re
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -159,11 +160,20 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
     cfg = load_typed_root_config(cfg_dict)
     set_cfg(cfg_dict)
 
-    iteration = int(Path(cfg.meshing.model_path).stem.split("_")[-1])
-    root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
+    set_id = cfg_dict.get("set_id", None)
+
+    iteration = int(Path(cfg.meshing.model_path).stem.split("_")[-1])    
+
+    if set_id is None:
+        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}" / "all"
+    else:
+        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}" / set_id
+
+    scene_dirs: list[Path] = [Path(p) for p in sorted(root_save_dir.glob("*")) if p.is_dir()]
+    scene_dirs = sorted(scene_dirs, key=lambda x: int(re.search(r'\d+', str(x.name)).group()))
     
     ####### Get the dataset #####################
-    dataset: CameraDataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
+    dataset: CameraDataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None, set_id=set_id)
 
     for iteration, (ctxt_cameras, tgt_cameras, mesh_cameras, test_num) in enumerate(dataset, 1):
         ctxt_cameras = patch_shim(
@@ -176,13 +186,13 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
             mesh_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
 
+        scene = "_".join(ctxt_cameras[0].image_name.split("_")[:-1])
+        scene_id_w_test_num = f"{scene}_{test_num}"
+        print(cyan(f"{iteration}. GOF at {scene_id_w_test_num}..."))
+
         print(f" -- Near: {ctxt_cameras[0].znear.item()}, Far: {ctxt_cameras[0].zfar.item()}")
         print(f" -- Image shape: {ctxt_cameras[0].image_height} x {ctxt_cameras[0].image_width}")
         print(f" -- Scale min/max: {cfg.model.encoder.gaussian_adapter.gaussian_scale_min} / {cfg.model.encoder.gaussian_adapter.gaussian_scale_max}")
-        
-        scene = "_".join(ctxt_cameras[0].image_name.split("_")[:-1])
-        scene_id_w_test_num = f"{scene}_{test_num}"
-        print(cyan(f"{iteration}. Reconstructing scene {scene_id_w_test_num}..."))
 
         save_dir = root_save_dir / scene / test_num / "gof_mesh"
         makedirs(save_dir, exist_ok=True)

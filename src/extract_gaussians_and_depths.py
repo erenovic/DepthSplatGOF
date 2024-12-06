@@ -157,6 +157,9 @@ def extract_gaussians_and_depths(cfg_dict: DictConfig):
     cfg = load_typed_root_config(cfg_dict)
     set_cfg(cfg_dict)
 
+    set_id = cfg_dict.get("set_id", None)
+    set_folder_name = set_id if set_id is not None else "all"
+
     ####### Load the model ######################
     model_path = Path(cfg.meshing.model_path)
     print(cyan(f"Loading model for generalizable initialization from {model_path}"))
@@ -169,12 +172,12 @@ def extract_gaussians_and_depths(cfg_dict: DictConfig):
     iteration = int(Path(cfg.meshing.model_path).stem.split("_")[-1])
     
     if cfg_dict.output_dir:
-        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
+        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}" / set_folder_name
     else:
-        root_save_dir = base_dir / method_prefix / f"iter_{iteration}"
-
+        root_save_dir = base_dir / method_prefix / f"iter_{iteration}" / set_folder_name
+        
     ####### Get the dataset #####################
-    dataset: CameraDataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None)
+    dataset: CameraDataset = get_dataset(cfg=cfg.dataset, stage="test", step_tracker=None, set_id=set_id)
 
     result_dict = {
         "psnr": 0.,

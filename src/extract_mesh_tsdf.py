@@ -10,6 +10,7 @@ import json
 import time
 import trimesh
 from einops import rearrange, einsum
+import re
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -35,11 +36,20 @@ with install_import_hook(
 def extract_and_save_meshes(cfg_dict: DictConfig):
     cfg = load_typed_root_config(cfg_dict)
     set_cfg(cfg_dict)
+
+    set_id = cfg_dict.get("set_id", None)
     
     iteration = int(Path(cfg.meshing.model_path).stem.split("_")[-1])    
-    root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}"
 
-    for scene_dir in root_save_dir.iterdir():
+    if set_id is None:
+        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}" / "all"
+    else:
+        root_save_dir = Path(cfg_dict.output_dir) / f"iter_{iteration}" / set_id
+
+    scene_dirs: list[Path] = [Path(p) for p in sorted(root_save_dir.glob("*")) if p.is_dir()]
+    scene_dirs = sorted(scene_dirs, key=lambda x: int(re.search(r'\d+', str(x.name)).group()))
+
+    for scene_dir in scene_dirs:
         if not scene_dir.is_dir(): continue
 
         for test_dir in scene_dir.iterdir():

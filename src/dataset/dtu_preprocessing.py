@@ -91,9 +91,9 @@ def calculate_scale_matrix(
 
 def get_boundingbox(
     img_hw: Tuple[int, int], 
-    intrinsics: Tensor, 
-    extrinsics: Tensor, 
-    near_fars: Tensor
+    intrinsics: Tensor | list[np.ndarray], 
+    extrinsics: Tensor | list[np.ndarray], 
+    near_fars: Tensor | list[list[float]]
 ):
     """
     # get the minimum bounding box of all visual hulls`

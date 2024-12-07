@@ -108,14 +108,6 @@ class CameraDataset(IterableDataset, ABC):
         pass
 
     @classmethod
-    def scale_vertices(cls, vertices):
-        """
-        By default, returns the vertices back. But for some datasets, 
-        the vertices need to be scaled.
-        """
-        return vertices
-
-    @classmethod
     def rescale_vertices(cls, vertices):
         """
         By default, returns the vertices back. But for some datasets, 

@@ -251,7 +251,10 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         # reduced_mesh = trimesh.load(mesh_path)
 
         # Scale the estimated mesh using CameraDatasetDTU.rescale_vertices
-        reduced_mesh.vertices = dataset.rescale_vertices(reduced_mesh.vertices)
+        reduced_mesh.vertices = dataset.rescale_vertices(
+            reduced_mesh.vertices, 
+            ctxt_cameras[0].scale_matrix
+        )
 
         num_faces = np.asarray(reduced_mesh.faces).shape[0]
         num_vertices = np.asarray(reduced_mesh.vertices).shape[0]
@@ -276,11 +279,12 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
                 "num_vertices": num_vertices
             },
             "gpu_model": gpu_model,
-            "context_indices": [camera.uid for camera in ctxt_cameras],
-            "target_indices": [camera.uid for camera in tgt_cameras],
-            "mesh_indices": [camera.uid for camera in mesh_cameras],
-            "near": ctxt_cameras[0].znear.item(),
-            "far": ctxt_cameras[0].zfar.item(),
+            "img_ids": [camera.uid for camera in ctxt_cameras],
+            "img_shape": (ctxt_cameras[0].image_height, ctxt_cameras[0].image_width),
+            # "target_indices": [camera.uid for camera in tgt_cameras],
+            # "mesh_indices": [camera.uid for camera in mesh_cameras],
+            # "near": ctxt_cameras[0].znear.item(),
+            # "far": ctxt_cameras[0].zfar.item(),
         }
         with open(save_dir / "mesh_results.json", "w") as f:
             json.dump(results, f, indent=4)

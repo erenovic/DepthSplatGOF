@@ -47,8 +47,10 @@ def center_crop(
 
     # Adjust the intrinsics to account for the cropping.
     new_intrinsics = intrinsics.clone()
-    new_intrinsics[..., 0, 0] *= w_in / w_out  # fx
-    new_intrinsics[..., 1, 1] *= h_in / h_out  # fy
+    new_intrinsics[..., 0, 2] -= col
+    new_intrinsics[..., 1, 2] -= row
+    # new_intrinsics[..., 0, 0] *= w_in / w_out  # fx
+    # new_intrinsics[..., 1, 1] *= h_in / h_out  # fy
 
     if depths is not None:
         depths = depths[..., row : row + h_out, col : col + w_out]
@@ -87,6 +89,10 @@ def rescale_and_crop(
     images = torch.stack([rescale(image, (h_scaled, w_scaled)) for image in images])
     images = images.reshape(*batch, c, h_scaled, w_scaled)
 
+    new_intrinsics = intrinsics.clone()
+    new_intrinsics[..., 0, :] *= w_scaled / w_in  # fx
+    new_intrinsics[..., 1, :] *= h_scaled / h_in  # fy
+
     if masks is not None:
         masks = F.interpolate(
             masks.float(),
@@ -105,7 +111,7 @@ def rescale_and_crop(
             align_corners=True,
         ).squeeze(1)
 
-    return center_crop(images, intrinsics, shape, depths=depths, masks=masks)
+    return center_crop(images, new_intrinsics, shape, depths=depths, masks=masks)
 
 
 def apply_crop_shim_to_views(views: AnyViews, shape: tuple[int, int]) -> AnyViews:

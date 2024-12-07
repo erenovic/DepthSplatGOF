@@ -739,6 +739,8 @@ class ModelWrapper(LightningModule):
                     self.test_step_outputs[f"ssim"] = []
                 if f"lpips" not in self.test_step_outputs:
                     self.test_step_outputs[f"lpips"] = []
+                if (f"depth_loss" not in self.test_step_outputs) and ("depth_loss" in self.losses):
+                    self.test_step_outputs[f"depth_loss"] = []
 
                 self.test_step_outputs[f"psnr"].append(
                     compute_psnr(rgb_gt, rgb).mean().item()
@@ -924,6 +926,18 @@ class ModelWrapper(LightningModule):
                 self.log(f"val/lpips_{tag}", lpips)
                 ssim = compute_ssim(rgb_gt, rgb).mean()
                 self.log(f"val/ssim_{tag}", ssim)
+
+            if "depth_loss" in self.losses:
+                loss: Tensor = self.losses["depth_loss"].forward(
+                    output_softmax,
+                    pred_depths.unsqueeze(0),
+                    batch,
+                    gaussians_softmax,
+                    self.global_step,
+                    clamp_large_error=-1.,
+                    valid_depth_mask=None
+                )
+                self.log(f"val/depth_loss_{tag}", loss)
 
             num_gaussians = (
                 gaussians_softmax.mask[0].sum().item() if gaussians_softmax.mask is not None else

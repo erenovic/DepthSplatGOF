@@ -33,15 +33,15 @@ class LossDepth(Loss[LossDepthCfg, LossDepthCfgWrapper]):
         valid_depth_mask: Tensor | None
     ) -> Float[Tensor, ""]:
         
-        if "depth" not in batch["context"]: return 0.0
+        if "depth" not in batch["target"]: return torch.Tensor(0.0)
 
-        depth_gt = batch["context"]["depth"]
+        depth_gt = batch["target"]["depth"]
         mask_depth = (
             (depth_gt>=1.e-8) & 
-            (depth_gt>=batch["context"]['near'][:,0:1, None, None]) & 
-            (depth_gt<=batch["context"]['far'][:,1:2, None, None])
+            (depth_gt>=batch["target"]['near'][:,:, None, None]) & 
+            (depth_gt<=batch["target"]['far'][:,:, None, None])
         )
-        delta = depth[mask_depth] - depth_gt[mask_depth]
+        delta = prediction.depth[mask_depth] - depth_gt[mask_depth]
 
         if valid_depth_mask is not None and valid_depth_mask.max() > 0.5 and valid_depth_mask.min() < 0.5:
             delta = delta[~valid_depth_mask]

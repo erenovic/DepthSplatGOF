@@ -43,6 +43,7 @@ if __name__ == '__main__':
     parser.add_argument('--patch_size', type=float, default=60)
     parser.add_argument('--max_dist', type=float, default=20)
     parser.add_argument('--visualize_threshold', type=float, default=10)
+    parser.add_argument('--is_gof', action='store_true', default=False)
     args = parser.parse_args()
     dist_thred1 = 1
     dist_thred2 = 2
@@ -55,31 +56,37 @@ if __name__ == '__main__':
         data_mesh = o3d.io.read_triangle_mesh(args.data)
 
         vertices = np.asarray(data_mesh.vertices)
-        triangles = np.asarray(data_mesh.triangles)
-        tri_vert = vertices[triangles]
 
-        pbar.update(1)
-        pbar.set_description('sample pcd from mesh')
-        v1 = tri_vert[:, 1] - tri_vert[:, 0]
-        v2 = tri_vert[:, 2] - tri_vert[:, 0]
-        l1 = np.linalg.norm(v1, axis=-1, keepdims=True)
-        l2 = np.linalg.norm(v2, axis=-1, keepdims=True)
-        area2 = np.linalg.norm(np.cross(v1, v2), axis=-1, keepdims=True)
-        non_zero_area = (area2 > 0)[:, 0]
-        l1, l2, area2, v1, v2, tri_vert = [
-            arr[non_zero_area] for arr in [l1, l2, area2, v1, v2, tri_vert]
-        ]
-        thr = thresh * np.sqrt(l1 * l2 / area2)
-        n1 = np.floor(l1 / thr)
-        n2 = np.floor(l2 / thr)
+        # GOF already produces a lot of vertices, no need to upsample
+        if not args.is_gof:
+            triangles = np.asarray(data_mesh.triangles)
+            tri_vert = vertices[triangles]
 
-        with mp.Pool() as mp_pool:
-            new_pts = mp_pool.map(sample_single_tri,
-                                  ((n1[i, 0], n2[i, 0], v1[i:i + 1], v2[i:i + 1], tri_vert[i:i + 1, 0]) for i in
-                                   range(len(n1))), chunksize=1024)
+            pbar.update(1)
+            pbar.set_description('sample pcd from mesh')
+            v1 = tri_vert[:, 1] - tri_vert[:, 0]
+            v2 = tri_vert[:, 2] - tri_vert[:, 0]
+            l1 = np.linalg.norm(v1, axis=-1, keepdims=True)
+            l2 = np.linalg.norm(v2, axis=-1, keepdims=True)
+            area2 = np.linalg.norm(np.cross(v1, v2), axis=-1, keepdims=True)
+            non_zero_area = (area2 > 0)[:, 0]
+            l1, l2, area2, v1, v2, tri_vert = [
+                arr[non_zero_area] for arr in [l1, l2, area2, v1, v2, tri_vert]
+            ]
+            thr = thresh * np.sqrt(l1 * l2 / area2)
+            n1 = np.floor(l1 / thr)
+            n2 = np.floor(l2 / thr)
 
-        new_pts = np.concatenate(new_pts, axis=0)
-        data_pcd = np.concatenate([vertices, new_pts], axis=0)
+            with mp.Pool() as mp_pool:
+                new_pts = mp_pool.map(sample_single_tri,
+                                      ((n1[i, 0], n2[i, 0], v1[i:i + 1], v2[i:i + 1], tri_vert[i:i + 1, 0]) for i in
+                                       range(len(n1))), chunksize=1024)
+
+            new_pts = np.concatenate(new_pts, axis=0)
+            data_pcd = np.concatenate([vertices, new_pts], axis=0)
+        
+        else:
+            data_pcd = vertices
 
     elif args.mode == 'pcd':
         pbar = tqdm(total=8)

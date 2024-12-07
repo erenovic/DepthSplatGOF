@@ -278,6 +278,9 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         features = self.feature_upsampler(results_dict["features_cnn"],
                                             results_dict["features_mv"],
                                             results_dict["features_mono"],
+            # [feat.detach() for feat in results_dict["features_cnn"]],
+            # [feat.detach() for feat in results_dict["features_mv"]],
+            # [feat.detach() for feat in results_dict["features_mono"]],
                                             )
 
         # match prob from softmax
@@ -296,7 +299,9 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         # unet input
         concat = torch.cat((
             rearrange(context["image"], "b v c h w -> (b v) c h w"),
+            # rearrange(depth.detach(), "b v h w -> (b v) () h w"),
             rearrange(depth, "b v h w -> (b v) () h w"),
+            # match_prob.detach(),
             match_prob,
             features,
         ), dim=1)
@@ -307,6 +312,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                     rearrange(context["image"],
                             "b v c h w -> (b v) c h w"),
                     features,
+                    # match_prob.detach(),
                     match_prob]
 
         out = torch.cat(concat, dim=1)
@@ -380,6 +386,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 rearrange(context_extrinsics, "b v i j -> b v () () () i j"),
                 rearrange(context_intrinsics, "b v i j -> b v () () () i j"),
                 rearrange(xy_ray, "b v r srf xy -> b v r srf () xy"),
+                # depths.detach(),
                 depths,
                 opacities,
                 rearrange(
@@ -398,6 +405,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 rearrange(context["intrinsics"],
                           "b v i j -> b v () () () i j"),
                 rearrange(xy_ray, "b v r srf xy -> b v r srf () xy"),
+                # depths.detach(),
                 depths,
                 opacities,
                 rearrange(

@@ -46,4 +46,5 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=dtu \
     meshing.model_path=$CHECKPOINT_PATH \
     meshing.export_gaussians=true \
     meshing.extract_all_meshes=true \
-    output_dir=$MESH_DIR
+    output_dir=$MESH_DIR \
+    +set_id=$SET_ID

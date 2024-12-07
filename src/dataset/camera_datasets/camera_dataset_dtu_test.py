@@ -15,6 +15,9 @@ from ..view_sampler import ViewSampler
 from src.logging import cyan
 from .camera_dataset import CameraDataset
 from ..dtu_preprocessing import load_K_Rt_from_P, scale_camera_params
+from ..shims.crop_shim import rescale_and_crop
+from .camera import Camera
+from src.dataset.dtu_preprocessing import calculate_scale_matrix
 
 
 @dataclass
@@ -51,14 +54,18 @@ class CameraDatasetDTUTest(CameraDataset):
         self,
         cfg: CameraDatasetDTUTestCfg,
         stage: Stage,
-        view_sampler: ViewSampler
+        view_sampler: ViewSampler,
+        set_id: str | None,
     ) -> None:
         super().__init__()
         self.cfg = cfg
         self.stage = stage
         self.view_sampler = view_sampler
 
-        self.root = Path("./datasets/DTU_TEST/set0")
+        if set_id is not None:
+            self.root = Path(f"./datasets/DTU_TEST/{set_id}")
+        else:
+            raise ValueError("set_id must be provided for DTU_TEST dataset")
 
         assert stage == "test", "Currently only testing is supported for mesh datasets"
 
@@ -96,14 +103,10 @@ class CameraDatasetDTUTest(CameraDataset):
                 if scene_path.name in scene_id:
                     break
 
-            image_paths = sorted((scene_path / "image").glob("*.png"))
-            images = self.convert_images(image_paths)
-            extrinsics, intrinsics = self.convert_poses(scene_path, tuple(images.shape))
-
             context_indices, target_indices = self.view_sampler.sample(
                 scene_id_w_test_num,
-                extrinsics,
-                intrinsics,
+                extrinsics=None,
+                intrinsics=None,
             )
             context_indices = context_indices.tolist()
             target_indices = target_indices.tolist()
@@ -114,26 +117,73 @@ class CameraDatasetDTUTest(CameraDataset):
             print(cyan(f"Target indices: {target_indices}"))
             print(cyan(f"Task indices: {task_indices}"))
 
-            # # Scale the intrinsics early to account for image scaling
-            # *_, h_in, w_in = images.shape
-            # h_out, w_out = self.cfg.image_shape
-            # scale_factor = max(h_out / h_in, w_out / w_in)
-            # intrinsics[:, :1] *= scale_factor
-            # intrinsics[:, 1:2] *= scale_factor
+            unscaled_extrinsics, unscaled_intrinsics, near_fars = self.load_cam_info_from_npy(
+                scene_path, context_indices
+            ) # c2w, K, near_far
 
-            yield self.cam_iterator(
-                intrinsics,
-                extrinsics,
-                context_indices,
-                target_indices,
-                task_indices,
-                image_paths,
-                self.near,
-                self.far,
+            image_paths = sorted((scene_path / "image").glob("*.png"))
+            images = self.convert_images(image_paths).to("cuda")
+
+            gt_H, gt_W = images.shape[-2:]
+
+            # Scale and crop the images into desired shape, modify intrinsics
+            images, intrinsics, _, _ = rescale_and_crop(
+                images, 
+                unscaled_intrinsics, 
                 tuple(self.cfg.image_shape),
-                scene_id,
-                test_num,
+                depths=None,
+                masks=None
             )
+            H, W = images.shape[-2:]
+
+            w2c = torch.inverse(unscaled_extrinsics)
+            scale_matrix, scale_factor = calculate_scale_matrix(
+                img_hw=(H, W), extrinsics=w2c, intrinsics=intrinsics,
+                near_fars=near_fars, factor=1.1
+            )
+            scale_matrix = torch.from_numpy(scale_matrix)
+
+            unnormalized_intrinsics, extrinsics, near_fars, _ = self.scale_camera_parameters(
+                intrinsics=intrinsics, extrinsics=w2c, depths=None,
+                scale_matrix=scale_matrix, scale_factor=scale_factor
+            )
+            
+            # Normalize the intrinsics
+            intrinsics = unnormalized_intrinsics.clone()
+            intrinsics[:, 0] /= W
+            intrinsics[:, 1] /= H
+
+            all_indices = list(set(task_indices + context_indices + target_indices))
+
+            ctxt_cameras = []
+            tgt_cameras = []
+            task_cameras = []
+
+            for order, camera_index in enumerate(all_indices):
+                cam = Camera(
+                    colmap_id=f"{camera_index:04d}",
+                    image_name=f"{scene_id}_{camera_index:04d}",
+                    uid=camera_index,
+                    near=near_fars[order, 0:1], far=near_fars[order, 1:2],
+                    data_device=images.device,
+                    image=images[order],
+                    raw_image_shape=(gt_H, gt_W),
+                    extrinsics=extrinsics[order],
+                    intrinsics=intrinsics[order],
+                    extrinsics_render_view=unscaled_extrinsics[order],
+                    intrinsics_render_view=unnormalized_intrinsics[order],
+                    scale_matrix=scale_matrix,
+                    gt_alpha_mask=None,
+                ).to(images.device)
+
+                if camera_index in context_indices:
+                    ctxt_cameras.append(cam)
+                if camera_index in target_indices:
+                    tgt_cameras.append(cam)
+                if camera_index in task_indices:
+                    task_cameras.append(cam)
+
+            yield (ctxt_cameras, tgt_cameras, task_cameras, test_num)
 
     @classmethod
     def convert_poses(
@@ -209,30 +259,14 @@ class CameraDatasetDTUTest(CameraDataset):
         return merged_index
 
     @classmethod
-    def scale_vertices(cls, vertices):
+    def rescale_vertices(cls, vertices, scale_matrix: Float[Tensor, "4 4"]):
         """
-        The conversion of data from MVS dataset scales the extrinsics matrix last column
-        (camera position) by (1. / 200). This function scales the vertices to the new scale.
+        The conversion of data from MVS dataset scales the extrinsics matrix with scale_matrix.
+        Now we revert this scaling effect on vertices.
         """
-        return vertices / 200.0
-    
-    @classmethod
-    def rescale_vertices(cls, vertices):
-        """
-        The conversion of data from MVS dataset scales the extrinsics matrix last column
-        (camera position) by (1. / 200). This function rescales the vertices to the original scale.
-        """
-        return vertices * 200.0
-    
-    @classmethod
-    def rescale_camera_params(cls, extrinsics, intrinsics):
-        """
-        The conversion of data from MVS dataset scales the extrinsics matrix last column
-        (camera position) by (1. / 200). This function rescales the extrinsics to the original scale.
-        """
-        extrinsics[:, :, -1] *= 200.0
-        # intrinsics[:, :2] *= 0.25
-        return extrinsics, intrinsics
+        vertices = torch.tensor(vertices, dtype=torch.float32).to(scale_matrix.device)
+        vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+        return vertices.cpu().numpy()
     
     def get_cameras_from_indices(
         self, 
@@ -270,3 +304,81 @@ class CameraDatasetDTUTest(CameraDataset):
                 scene_id,
                 test_num=test_num,
             )
+
+    def load_cam_info_from_npy(
+        self,
+        scene_dir: Path, 
+        view_ids: list[int]
+    ) -> tuple[Float[Tensor, "batch 4 4"], Float[Tensor, "batch 3 3"], Float[Tensor, "batch 2"]]:
+        cam_file = scene_dir / "cameras.npz"
+
+        # Load the cameras.
+        camera_dict = np.load(cam_file, allow_pickle=True)
+        world_mats_np = [
+            camera_dict['world_mat_%d' % idx].astype(np.float32) 
+            for idx in view_ids
+        ]
+
+        intrinsics = []
+        poses = []
+        near_fars = []
+
+        for idx in view_ids:
+            P = world_mats_np[idx]
+            P = P[:3, :4]
+            intr, c2w = load_K_Rt_from_P(None, P)
+
+            intrinsics.append(torch.from_numpy(intr[:3, :3]))
+            poses.append(torch.from_numpy(c2w))
+
+            camera_o = c2w[:3, 3]
+            dist = np.sqrt(np.sum(camera_o ** 2))
+            near = dist - 1
+            far = dist + 1
+            near_fars.append([0.95 * near, 1.05 * far])
+
+        intrinsics = torch.stack(intrinsics)
+        poses = torch.stack(poses)
+        near_fars = torch.tensor(near_fars)
+
+        return (
+            poses.type(torch.float32), 
+            intrinsics.type(torch.float32),
+            near_fars.type(torch.float32)
+        )
+    
+    def scale_camera_parameters(
+        self, 
+        intrinsics: Float[Tensor, "batch 3 3"],
+        extrinsics: Float[Tensor, "batch 4 4"],
+        depths: Float[Tensor, "batch height width"] | None,
+        scale_matrix: Float[Tensor, "4 4"],
+        scale_factor: float
+    ):
+        if depths is None: depths = [None] * len(intrinsics)
+        
+        new_near_fars = []
+        new_c2ws = []
+        new_depths_h = []
+        for intrinsic, extrinsic, depth in zip(intrinsics, extrinsics, depths):
+            P = intrinsic @ (extrinsic @ scale_matrix)[:3]
+            P = P[:3, :4]
+            
+            c2w = load_K_Rt_from_P(None, P.cpu().numpy())[1]
+            new_c2ws.append(torch.from_numpy(c2w))
+
+            camera_o = c2w[:3, 3]
+            dist = np.sqrt(np.sum(camera_o ** 2))
+            near = dist - 1
+            far = dist + 1
+            new_near_fars.append(torch.tensor([0.95 * near, 1.05 * far], dtype=torch.float32))
+            new_depths_h.append(depth * scale_factor if depth is not None else None)
+
+        if depths[0] is not None:
+            depths_h = torch.stack(new_depths_h)
+        else:
+            depths_h = None
+
+        c2ws, near_fars = torch.stack(new_c2ws), torch.stack(new_near_fars)
+
+        return intrinsics, c2ws, near_fars, depths_h

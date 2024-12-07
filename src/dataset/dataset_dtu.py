@@ -16,13 +16,12 @@ from torch.utils.data import IterableDataset
 from ..geometry.projection import get_fov
 from .dataset import DatasetCfgCommon
 from .shims.augmentation_shim import apply_augmentation_shim
-from .shims.crop_shim import apply_crop_shim
+from .shims.crop_shim import rescale_and_crop
 from .types import Stage
 from .view_sampler import ViewSampler
 from src.logging import cyan
 from src.dataset.view_sampler.adaptive_sampling import sample_views
 from src.dataset.dtu_preprocessing import calculate_scale_matrix, read_pfm, load_K_Rt_from_P
-from src.geometry.projection import homogenize_points, sample_image_grid
 
 
 @dataclass
@@ -54,13 +53,15 @@ class DatasetDTU(IterableDataset):
     chunks: list[Path]
     near: float = 0.1
     far: float = 1000.0
-    SCALING_FACTOR: float = (1 / 200.)  # To adjust the scale of scene
+    # SCALING_FACTOR: float = (1 / 200.)  # To adjust the scale of scene
+    # test_dir = Path("./datasets/DTU_TEST/set0")
 
     def __init__(
         self,
         cfg: DatasetDTUCfg,
         stage: Stage,
         view_sampler: ViewSampler,
+        set_id: Optional[str] = None,
     ) -> None:
         super().__init__()
         self.cfg = cfg
@@ -79,24 +80,24 @@ class DatasetDTU(IterableDataset):
 
         self.num_all_imgs = 49
         self.metas, self.ref_src_pairs = self.build_metas()
-        self.extrinsics, self.intrinsics, self.near_fars = self.load_cam_info(self.num_all_imgs)
-        # self.extrinsics = torch.inverse(self.extrinsics)
-        
+
+        self.all_extrinsics, _, _ = self.load_cam_info_from_txt(list(range(self.num_all_imgs)))
+
         self.build_remap([x for x in range(self.num_all_imgs)])
-        
-        # if self.cfg.overfit_to_scene is not None:
-        #     chunk_path = self.index[self.cfg.overfit_to_scene]
-        #     self.chunks = [chunk_path] * len(self.chunks)
-        
+
         if self.stage == "test":
-            # testing on DTU_TEST samples (taken view ids from VolRecon, 23, 24, 33)
-            updated_metas = []
-            light_idx = 3
-            for scan_id in self.view_sampler.index.keys():
-                updated_metas.append(
-                    (scan_id, light_idx, -1, []) # -1 and [] are dummy values
-                )
-            self.metas = updated_metas
+            # testing on a subset for fast speed
+            self.metas = self.metas[::cfg.test_chunk_interval]
+        
+        # if self.stage == "test":
+        #     # testing on DTU_TEST samples (taken view ids from VolRecon, 23, 24, 33)
+        #     updated_metas = []
+        #     light_idx = 3
+        #     for scan_id in self.view_sampler.index.keys():
+        #         updated_metas.append(
+        #             (scan_id, light_idx, -1, []) # -1 and [] are dummy values
+        #         )
+        #     self.metas = updated_metas
 
     def build_remap(self, allview_ids: list[int]):
         self.remap = np.zeros(np.max(allview_ids) + 1).astype('int')
@@ -125,101 +126,62 @@ class DatasetDTU(IterableDataset):
         for meta in self.metas:
             scan, light_idx, ref_view, src_views = meta
 
-            # All this part is for the view sampler ################
-            if self.stage not in ("test"):
-                shuffled_src_views = self.shuffle(src_views)
-                context_indices = shuffled_src_views[:self.view_sampler.num_context_views]
-                target_indices = [ref_view]
+            all_ids, context_indices, target_indices = self.sample_view_ids(scan, ref_view, src_views)
 
-                tgt_view_candidates = sample_views(self.extrinsics, context_indices)
-                additional_tgt_view_ids = [x for x in tgt_view_candidates if x not in context_indices]
-                additional_tgt_view_ids = self.shuffle(additional_tgt_view_ids)
+            if (scan == "scan96") and (47 in all_ids):
+                print("Depth map for scan96_47 has invalid shape, skipping...")
+                continue
 
-                additional_tgt_view_ids = list(
-                    set(additional_tgt_view_ids) - set(target_indices + context_indices)
-                )
-
-                if len(target_indices) < self.view_sampler.num_target_views:
-                    target_indices += additional_tgt_view_ids[
-                        :self.view_sampler.num_target_views - len(target_indices)
-                    ]
-                
-                if len(target_indices) < self.view_sampler.num_target_views:
-                    missing = self.view_sampler.num_target_views - len(target_indices)
-                    target_indices += shuffled_src_views[
-                        self.view_sampler.num_context_views : self.view_sampler.num_context_views + missing
-                    ]
-
-                all_ids = context_indices + target_indices
-                all_ids = (self.remap[all_ids]).tolist()
-
-            else:
-                context_indices, target_indices = self.view_sampler.sample(
-                    scan,
-                    extrinsics=self.extrinsics,
-                    intrinsics=self.intrinsics,
-                )
-                context_indices = context_indices.tolist()
-                target_indices = target_indices.tolist()
-
-                all_ids = context_indices + target_indices
-            ########################################################
-
+            # Load raw camera parameters
+            unscaled_extrinsics, unscaled_intrinsics, near_fars = self.load_cam_info_from_txt(
+                all_ids
+            ) # w2c, K, near_far
+        
             # Load the images.
-            image_paths = [
-                self.cfg.roots[0] / 
-                f"Rectified/{scan}_train/rect_{view_id + 1:03d}_{light_idx}_r5000.png"
-                for view_id in all_ids
-            ]
-            images = self.convert_images(image_paths)
+            images = self.load_mvs_training_images(scan, light_idx, all_ids)
 
+            depths = None
+            if self.stage != "test": depths = self.load_depths(scan, all_ids) # * self.SCALING_FACTOR
+
+            # Scale and crop the images into desired shape, modify intrinsics
+            images, intrinsics, depths, _ = rescale_and_crop(
+                images, 
+                unscaled_intrinsics, 
+                tuple(self.cfg.image_shape),
+                depths=depths,
+                masks=None
+            )
             H, W = images.shape[-2:]
 
-            extrinsics = self.extrinsics[all_ids]
-            intrinsics = self.intrinsics[all_ids]
-            near_fars = self.near_fars[all_ids]
+            # Calculate scaling matrix and factor to scale into unit box
+            scale_matrix, scale_factor = calculate_scale_matrix(
+                img_hw=(H, W), extrinsics=unscaled_extrinsics, intrinsics=intrinsics,
+                near_fars=near_fars, factor=1.1
+            )
+            # Apply scaling to extrinsics, near_fars and depths
+            unnormalized_intrinsics, extrinsics, near_fars, depths = self.scale_camera_parameters(
+                intrinsics=intrinsics, extrinsics=unscaled_extrinsics, depths=depths,
+                scale_matrix=scale_matrix, scale_factor=scale_factor
+            ) # This is c2w
+            unscaled_extrinsics = torch.inverse(unscaled_extrinsics) # This is c2w
 
-            depths = [None] * len(all_ids)
-
-            if self.stage != "test":
-                depths = self.load_depths(scan, all_ids)          # * self.SCALING_FACTOR
-
-            # if self.apply_scaling:
-            #     extrinsics, intrinsics, near_fars, depths, _ = scale_camera_params(
-            #         img_hw=(H, W), extrinsics=extrinsics, intrinsics=intrinsics, 
-            #         near_fars=near_fars, depths=depths, factor=1.1
-            #     )
-
-            # scale_matrix, scale_factor = calculate_scale_matrix(
-            #     img_hw=(H, W), extrinsics=extrinsics, intrinsics=intrinsics,
-            #     near_fars=near_fars, factor=1.1
-            # )
-
-            # intrinsics, extrinsics, near_fars, depths = self.scale_camera_parameters(
-            #     intrinsics=intrinsics, extrinsics=extrinsics, depths=depths,
-            #     scale_matrix=scale_matrix, scale_factor=scale_factor
-            # )
-            # extrinsics = torch.inverse(extrinsics)
-            # intrinsics[:, 0] /= W
-            # intrinsics[:, 1] /= H
-
-            # xy_ray, _ = sample_image_grid((H, W), device=intrinsics.device)
-            # coordinates = rearrange(homogenize_points(xy_ray), "h w d -> (h w) d")
-            # directions = einsum(intrinsics.inverse(), coordinates, "v i j, r j -> v r i")
-            # directions = rearrange(directions, "v (h w) d -> v h w d", h=H, w=W)
-            # directions = directions / torch.linalg.norm(directions, dim=-1, keepdim=True)
-            # depths = depths / directions[..., 2] if depths[0] is not None else None
-
-            extrinsics = torch.inverse(extrinsics)
-            extrinsics[:, :3, 3] *= self.SCALING_FACTOR         # To adjust the scale of scene
-            near_fars *= self.SCALING_FACTOR                    # To adjust the scale of scene
+            # Normalize the intrinsics
+            intrinsics = unnormalized_intrinsics.clone()
             intrinsics[:, 0] /= W
             intrinsics[:, 1] /= H
 
-            if isinstance(depths, list): 
-                depths = None
+            # Adjust depth according to normalized z direction
+            if depths is not None:
+                # xy_ray, _ = sample_image_grid((H, W), device=intrinsics.device)
+                # coordinates = rearrange(homogenize_points(xy_ray), "h w d -> (h w) d")
+                # directions = einsum(intrinsics.inverse(), coordinates, "v i j, r j -> v r i")
+                # directions = rearrange(directions, "v (h w) d -> v h w d", h=H, w=W)
+                # directions = directions / torch.linalg.norm(directions, dim=-1, keepdim=True)
+                # depths = depths / directions[..., 2]
+                pass
             else:
-                depths = depths * self.SCALING_FACTOR
+                # Dummy depth of 0's
+                depths = torch.zeros_like(images[:, 0])
 
             # Skip the example if the field of view is too wide.
             if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
@@ -230,34 +192,36 @@ class DatasetDTU(IterableDataset):
                     "extrinsics": extrinsics[:len(context_indices)],
                     "intrinsics": intrinsics[:len(context_indices)],
                     "image": images[:len(context_indices)],
-                    "depth": depths[:len(context_indices)] if depths is not None else None,
+                    "depth": depths[:len(context_indices)],
                     "near": near_fars[:len(context_indices), 0],
                     "far": near_fars[:len(context_indices), 1],
                     "index": torch.tensor(context_indices, dtype=torch.int32),
                 },
                 "target": {
-                    "extrinsics": extrinsics[len(context_indices):],
-                    "intrinsics": intrinsics[len(context_indices):],
-                    "image": images[len(context_indices):],
-                    "depth": depths[len(context_indices):] if depths is not None else None,
-                    "near": near_fars[len(context_indices):, 0],
-                    "far": near_fars[len(context_indices):, 1],
+                    "extrinsics": extrinsics,
+                    "intrinsics": intrinsics,
+                    "image": images,
+                    "depth": depths,
+                    "near": near_fars[:, 0],
+                    "far": near_fars[:, 1],
                     "index": torch.tensor(target_indices, dtype=torch.int32),
                 },
                 "scene": scan,
-                # "scale_matrix": scale_matrix,
+                "extrinsic_render_view": unscaled_extrinsics[:len(context_indices)],
+                "intrinsic_render_view": unnormalized_intrinsics[:len(context_indices)],
             }
 
             if self.stage == "train" and self.cfg.augment:
                 example = apply_augmentation_shim(example)
-            yield apply_crop_shim(example, tuple(self.cfg.image_shape))
+            # yield apply_crop_shim(example, tuple(self.cfg.image_shape))
+            yield example
 
-    def load_cam_info(self, num_all_imgs: int):
+    def load_cam_info_from_txt(self, view_ids: list[int]):
         all_intrinsics = []
         all_extrinsics = []
         all_near_fars = []
 
-        for vid in range(num_all_imgs):
+        for vid in view_ids:
             proj_mat_filename = self.cfg.roots[0] / f'Cameras/train/{vid:08d}_cam.txt'
             intrinsic, extrinsic, near_far = self.read_cam_file(proj_mat_filename)
             intrinsic[:2] *= 4  # * the provided intrinsics is 4x downsampled, now keep the same scale with image
@@ -269,6 +233,15 @@ class DatasetDTU(IterableDataset):
         all_intrinsics = torch.from_numpy(np.stack(all_intrinsics))[:, :3, :3]
         all_near_fars = torch.from_numpy(np.asarray(all_near_fars)).type(torch.float32)
         return all_extrinsics, all_intrinsics, all_near_fars
+    
+    def load_mvs_training_images(self, scan, light_idx, all_ids):
+        image_paths = [
+            self.cfg.roots[0] / 
+            f"Rectified/{scan}_train/rect_{view_id + 1:03d}_{light_idx}_r5000.png"
+            for view_id in all_ids
+        ]
+        images = self.convert_images(image_paths)
+        return images
     
     def read_cam_file(cls, filename):
         """
@@ -297,18 +270,11 @@ class DatasetDTU(IterableDataset):
         depths = []
         
         for vid in ids:
-            depth_filename = self.cfg.roots[0] / f"Depths/{scan}_train/depth_map_{vid:04d}.pfm"
+            depth_filename = self.cfg.roots[0] / f"Depths_raw/{scan}/depth_map_{vid:04d}.pfm"
             depth = self.read_depth(depth_filename)
-            depth[np.isnan(depth)] = 0.0
-            depth = cv2.resize(depth, None, fx=4.0, fy=4.0, interpolation=cv2.INTER_LINEAR)
             depth = torch.from_numpy(depth)
             depths.append(depth)
 
-            # depth_filename = self.cfg.roots[0] / f"Depths_raw/{scan}/depth_map_{vid:04d}.pfm"
-            # depth = self.read_depth(depth_filename)
-            # depth = torch.from_numpy(depth)
-            # depths.append(depth)
-        
         depths = torch.stack(depths)
         
         return depths
@@ -316,18 +282,10 @@ class DatasetDTU(IterableDataset):
     @classmethod
     def read_depth(cls, filename):
         depth_h = np.array(read_pfm(filename)[0], dtype=np.float32)  # (1200, 1600)
-        # breakpoint()
-        # depth_h = cv2.resize(depth_h, None, fx=0.5, fy=0.5,
-        #                      interpolation=cv2.INTER_NEAREST)  # (600, 800)
-        # depth_h = depth_h[44:556, 80:720]  # (512, 640)
+        depth_h = cv2.resize(depth_h, None, fx=0.5, fy=0.5,
+                             interpolation=cv2.INTER_NEAREST)  # (600, 800)
+        depth_h = depth_h[44:556, 80:720]  # (512, 640)
         return depth_h
-
-    # def read_depth(self, filename):
-    #     depth_h = np.array(read_pfm(filename)[0], dtype=np.float32)  # (1200, 1600)
-    #     depth_h = cv2.resize(depth_h, None, fx=0.5, fy=0.5,
-    #                          interpolation=cv2.INTER_NEAREST)  # (600, 800)
-    #     depth_h = depth_h[44:556, 80:720]  # (512, 640)
-    #     return depth_h
 
     @classmethod
     def convert_images(cls, image_paths: list[Path]) -> Float[Tensor, "batch 3 height width"]:
@@ -391,10 +349,12 @@ class DatasetDTU(IterableDataset):
         self, 
         intrinsics: Float[Tensor, "batch 3 3"],
         extrinsics: Float[Tensor, "batch 4 4"],
-        depths: Float[Tensor, "batch height width"] | list[None],
+        depths: Float[Tensor, "batch height width"] | None,
         scale_matrix: np.ndarray,
         scale_factor: float
     ):
+        if depths is None: depths = [None] * len(intrinsics)
+        
         new_near_fars = []
         new_c2ws = []
         new_depths_h = []
@@ -412,12 +372,194 @@ class DatasetDTU(IterableDataset):
             new_near_fars.append(torch.tensor([0.95 * near, 1.05 * far], dtype=torch.float32))
             new_depths_h.append(depth * scale_factor if depth is not None else None)
 
-        if depth is not None:
+        if depths[0] is not None:
             depths_h = torch.stack(new_depths_h)
         else:
-            depths_h = depths
+            depths_h = None
 
         c2ws, near_fars = torch.stack(new_c2ws), torch.stack(new_near_fars)
 
         return intrinsics, c2ws, near_fars, depths_h
 
+    def sample_view_ids(self, scan, ref_view, src_views):
+
+        # All this part is for the view sampler ################
+        if self.stage not in ("test"):
+            shuffled_src_views = self.shuffle(src_views)
+            context_indices = shuffled_src_views[:self.view_sampler.num_context_views]
+            target_indices = [ref_view]
+
+            tgt_view_candidates = sample_views(self.all_extrinsics, context_indices)
+            additional_tgt_view_ids = [x for x in tgt_view_candidates if x not in context_indices]
+            additional_tgt_view_ids = self.shuffle(additional_tgt_view_ids)
+
+            additional_tgt_view_ids = list(
+                set(additional_tgt_view_ids) - set(target_indices + context_indices)
+            )
+
+            if len(target_indices) < self.view_sampler.num_target_views:
+                target_indices += additional_tgt_view_ids[
+                    :self.view_sampler.num_target_views - len(target_indices)
+                ]
+            
+            if len(target_indices) < self.view_sampler.num_target_views:
+                missing = self.view_sampler.num_target_views - len(target_indices)
+                target_indices += shuffled_src_views[
+                    self.view_sampler.num_context_views : self.view_sampler.num_context_views + missing
+                ]
+
+            all_ids = context_indices + target_indices
+            all_ids = (self.remap[all_ids]).tolist()
+
+        else:
+            context_indices, target_indices = self.view_sampler.sample(
+                scan,
+                extrinsics=None,
+                intrinsics=None,
+            )
+            context_indices = context_indices.tolist()
+            target_indices = target_indices.tolist()
+
+            all_ids = context_indices + target_indices
+        ########################################################
+
+        return all_ids, context_indices, target_indices
+
+    # def iterate_cameras(self):
+
+    #     # When testing, the data loaders alternate chunks.
+    #     worker_info = torch.utils.data.get_worker_info()
+    #     if self.stage == "test" and worker_info is not None:
+    #         self.chunks = [
+    #             chunk
+    #             for chunk_index, chunk in enumerate(self.chunks)
+    #             if chunk_index % worker_info.num_workers == worker_info.id
+    #         ]
+
+    #     scene_ids = list(self.view_sampler.index.keys())
+    #     scene_paths = [scene_path for scene_path in self.test_dir.iterdir() if scene_path.is_dir()]
+
+    #     for scene_id_w_test_num in scene_ids:
+    #         scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
+    #         test_num = scene_id_w_test_num.split("_")[-1]
+            
+    #         for scene_path in scene_paths:
+    #             if scene_path.name in scene_id:
+    #                 break
+
+    #         context_indices, target_indices = self.view_sampler.sample(
+    #             scene_id_w_test_num,
+    #             extrinsics=None,
+    #             intrinsics=None,
+    #         )
+    #         context_indices = context_indices.tolist()
+    #         target_indices = target_indices.tolist()
+    #         task_indices = [0, 1, 2]
+
+    #         unscaled_extrinsics, unscaled_intrinsics, near_fars = self.load_cam_info_from_npy(
+    #             scene_path, context_indices
+    #         ) # c2w, K, near_far
+
+    #         image_paths = sorted((scene_path / "image").glob("*.png"))
+    #         images = self.convert_images(image_paths)
+
+    #         depths = None
+
+    #         # Scale and crop the images into desired shape, modify intrinsics
+    #         images, intrinsics, depths, _ = rescale_and_crop(
+    #             images, 
+    #             unscaled_intrinsics, 
+    #             tuple(self.cfg.image_shape),
+    #             depths=depths,
+    #             masks=None
+    #         )
+    #         H, W = images.shape[-2:]
+
+    #         w2c = torch.inverse(unscaled_extrinsics)
+    #         scale_matrix, scale_factor = calculate_scale_matrix(
+    #             img_hw=(H, W), extrinsics=w2c, intrinsics=intrinsics,
+    #             near_fars=near_fars, factor=1.1
+    #         )
+
+    #         unnormalized_intrinsics, extrinsics, near_fars, depths = self.scale_camera_parameters(
+    #             intrinsics=intrinsics, extrinsics=w2c, depths=depths,
+    #             scale_matrix=scale_matrix, scale_factor=scale_factor
+    #         )
+            
+    #         # Normalize the intrinsics
+    #         intrinsics = unnormalized_intrinsics.clone()
+    #         intrinsics[:, 0] /= W
+    #         intrinsics[:, 1] /= H
+
+    #         print(cyan(f"Context indices: {context_indices}"))
+    #         print(cyan(f"Target indices: {target_indices}"))
+    #         print(cyan(f"Task indices: {task_indices}"))
+
+    #         example = {
+    #             "context": {
+    #                 "extrinsics": extrinsics[:len(context_indices)].unsqueeze(0),
+    #                 "intrinsics": intrinsics[:len(context_indices)].unsqueeze(0),
+    #                 "image": images[:len(context_indices)].unsqueeze(0),
+    #                 "depth": depths[:len(context_indices)].unsqueeze(0) if depths is not None else None,
+    #                 "near": near_fars[:len(context_indices), 0].unsqueeze(0),
+    #                 "far": near_fars[:len(context_indices), 1].unsqueeze(0),
+    #                 "index": torch.tensor(context_indices, dtype=torch.int32).unsqueeze(0),
+    #             },
+    #             "target": {
+    #                 "extrinsics": extrinsics[len(context_indices):].unsqueeze(0),
+    #                 "intrinsics": intrinsics[len(context_indices):].unsqueeze(0),
+    #                 "image": images[len(context_indices):].unsqueeze(0),
+    #                 "depth": depths[len(context_indices):].unsqueeze(0) if depths is not None else None,
+    #                 "near": near_fars[len(context_indices):, 0].unsqueeze(0),
+    #                 "far": near_fars[len(context_indices):, 1].unsqueeze(0),
+    #                 "index": torch.tensor(target_indices, dtype=torch.int32).unsqueeze(0),
+    #             },
+    #             "scene": scene_id,
+    #             "test_num": test_num,
+    #             "extrinsic_render_view": unscaled_extrinsics[:len(context_indices)],
+    #             "intrinsic_render_view": unnormalized_intrinsics[:len(context_indices)],
+    #         }
+
+    #         yield example
+
+    # def load_cam_info_from_npy(
+    #     self,
+    #     scene_dir: Path, 
+    #     view_ids: list[int]
+    # ) -> tuple[Float[Tensor, "batch 4 4"], Float[Tensor, "batch 3 3"], Float[Tensor, "batch 2"]]:
+    #     cam_file = scene_dir / "cameras.npz"
+
+    #     # Load the cameras.
+    #     camera_dict = np.load(cam_file, allow_pickle=True)
+    #     world_mats_np = [
+    #         camera_dict['world_mat_%d' % idx].astype(np.float32) 
+    #         for idx in view_ids
+    #     ]
+
+    #     intrinsics = []
+    #     poses = []
+    #     near_fars = []
+
+    #     for idx in view_ids:
+    #         P = world_mats_np[idx]
+    #         P = P[:3, :4]
+    #         intr, c2w = load_K_Rt_from_P(None, P)
+
+    #         intrinsics.append(torch.from_numpy(intr[:3, :3]))
+    #         poses.append(torch.from_numpy(c2w))
+
+    #         camera_o = c2w[:3, 3]
+    #         dist = np.sqrt(np.sum(camera_o ** 2))
+    #         near = dist - 1
+    #         far = dist + 1
+    #         near_fars.append([0.95 * near, 1.05 * far])
+
+    #     intrinsics = torch.stack(intrinsics)
+    #     poses = torch.stack(poses)
+    #     near_fars = torch.tensor(near_fars)
+
+    #     return (
+    #         poses.type(torch.float32), 
+    #         intrinsics.type(torch.float32),
+    #         near_fars.type(torch.float32)
+    #     )

@@ -34,6 +34,8 @@ def evaluate_mesh(cfg_dict: DictConfig):
 
     set_id = cfg_dict.get("set_id", None)
 
+    is_gof = False
+
     # scene_parent_dir is the parent directory of the scenes estimated
     scene_parent_dir = cfg.meshing.mesh_evaluation_cfg.scene_parent_dir
     dataset_dir = cfg.dataset.roots[0]  # Assumes only one dataset root path is used
@@ -103,7 +105,8 @@ def evaluate_mesh(cfg_dict: DictConfig):
                         imgs_idx=context_view_ids,
                         extrinsics=None,
                         intrinsics=None,
-                        img_shape=image_shape
+                        img_shape=image_shape,
+                        is_gof=is_gof
                     )
                     print(cyan(f"Saved cleaned mesh to {clean_mesh_path}"))
 
@@ -141,7 +144,8 @@ def evaluate_mesh(cfg_dict: DictConfig):
                         clean_mesh_path,
                         scan=scan,
                         dataset_dir=dataset_dir,
-                        vis_out_dir=out_dir
+                        vis_out_dir=out_dir,
+                        is_gof=is_gof
                     )
                     
                     print(cyan(f"Completed chamfer distance calculation for Scene `{scene_id}`"))

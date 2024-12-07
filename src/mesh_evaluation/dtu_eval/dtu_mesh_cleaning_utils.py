@@ -232,7 +232,6 @@ def clean_points_by_mask(
     return inside_mask > minimal_vis
 
 
-
 def clean_mesh_faces_by_mask(
     DTU_DIR: Path,
     old_mesh: trimesh.Trimesh, 
@@ -303,7 +302,8 @@ def clean_mesh_faces_outside_frustum(
     W=1600, 
     mask_dilated_size=11,
     isolated_face_num=500, 
-    keep_largest=True
+    keep_largest=True,
+    is_gof: bool = False
 ):
     '''Remove faces of mesh which cannot be orserved by all cameras
     '''
@@ -363,13 +363,14 @@ def clean_mesh_faces_outside_frustum(
     o3d.io.write_triangle_mesh(str(new_mesh_file), mesh_o3d)
 
     # # clean meshes
-    new_mesh = trimesh.load(new_mesh_file)
-    cc = trimesh.graph.connected_components(new_mesh.face_adjacency, min_len=500)
-    mask = np.zeros(len(new_mesh.faces)) > 1.0
-    mask[np.concatenate(cc)] = True
-    new_mesh.update_faces(mask)
-    new_mesh.remove_unreferenced_vertices()
-    new_mesh.export(new_mesh_file)
+    if not is_gof:
+        new_mesh = trimesh.load(new_mesh_file)
+        cc = trimesh.graph.connected_components(new_mesh.face_adjacency, min_len=500)
+        mask = np.zeros(len(new_mesh.faces)) > 1.0
+        mask[np.concatenate(cc)] = True
+        new_mesh.update_faces(mask)
+        new_mesh.remove_unreferenced_vertices()
+        new_mesh.export(new_mesh_file)
 
     # meshes = new_mesh.split(only_watertight=False)
     #

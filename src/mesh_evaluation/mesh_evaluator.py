@@ -99,6 +99,7 @@ class MeshEvaluator(ABC):
         extrinsics: np.ndarray,
         context_view_ids: list[int | str],
         image_shape: tuple[int, int],
+        is_gof: bool = False
     ):
         """
         Compute the chamfer distance between two point clouds.

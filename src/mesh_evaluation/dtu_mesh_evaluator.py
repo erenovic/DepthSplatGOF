@@ -139,7 +139,8 @@ class DTUMeshEvaluator(MeshEvaluator):
         imgs_idx: list[int],
         extrinsics: torch.Tensor | None,
         intrinsics: torch.Tensor | None,
-        img_shape: tuple[int, int] | None
+        img_shape: tuple[int, int] | None,
+        is_gof: bool = False
     ) -> Path:
         clean_mesh_path = self.save_dir / "cleaned.ply"
         final_mesh_path = self.save_dir / "cleaned_final.ply"
@@ -162,18 +163,21 @@ class DTUMeshEvaluator(MeshEvaluator):
             new_mesh_file=final_mesh_path,
             scan=scan_id,
             imgs_idx=imgs_idx,
-            mask_dilated_size=mask_dilated_size
+            mask_dilated_size=mask_dilated_size,
+            is_gof=is_gof
         )
 
         # final_mesh_path = clean_mesh_path
         return final_mesh_path
 
-    def evaluate_mesh(self, mesh_path: Path, scan: str, dataset_dir: Path, vis_out_dir: Path):
+    def evaluate_mesh(self, mesh_path: Path, scan: str, dataset_dir: Path, vis_out_dir: Path, is_gof: bool = False):
+        is_gof_flag = f"--is_gof" if is_gof else ""
         cmd = (
             f"python -m src.mesh_evaluation.dtu_eval.eval "
             f"--data {mesh_path} --scan {scan} "
             f"--mode mesh --dataset_dir {dataset_dir} "
-            f"--vis_out_dir {vis_out_dir}"
+            f"--vis_out_dir {vis_out_dir} "
+            f"{is_gof_flag}"
         )
         print(cmd)
         os.system(cmd)

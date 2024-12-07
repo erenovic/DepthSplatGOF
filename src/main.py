@@ -145,6 +145,7 @@ def train(cfg_dict: DictConfig):
                 True if cfg.optimizer.disable_depth_predictor_optimization else False
             )
         ) if torch.cuda.device_count() > 1 else "auto",
+        # strategy='ddp_find_unused_parameters_true',
         callbacks=callbacks,
         check_val_every_n_epoch=cfg.trainer.check_val_every_n_epoch,
         val_check_interval=cfg.trainer.val_check_interval,

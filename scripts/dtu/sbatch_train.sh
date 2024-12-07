@@ -47,10 +47,12 @@ nvcc --version
 
 srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
     python -m src.main +experiment=dtu \
-        data_loader.train.batch_size=4 \
+        data_loader.train.batch_size=3 \
         dataset.name=dtu \
-        dataset.view_sampler.num_target_views=1 \
         dataset.test_chunk_interval=10 \
+        dataset.view_sampler.num_context_views=2 \
+        dataset.view_sampler.num_target_views=2 \
+        dataset.image_shape=[256,256] \
         trainer.max_steps=300000 \
         train.no_log_projections=true \
         model.encoder.upsample_factor=8 \
@@ -58,10 +60,10 @@ srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
         model.encoder.gaussian_regressor_channels=16 \
         model.encoder.feature_upsampler_channels=64 \
         model.encoder.return_depth=true \
-        optimizer.disable_depth_predictor_optimization=false \
         checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
-        loss=[mse,lpips,smoothness,depth_normal_consistency] \
-        loss.depth_normal_consistency.apply_after_step=0 \
+        optimizer.disable_depth_predictor_optimization=false \
+        loss=[depth_loss,mse,lpips,depth_normal_consistency] \
         wandb.project=depthsplat_dtu \
-        wandb.name=unit_z_rays
+        wandb.name=depth_reg_gaussians
+        # loss.depth_normal_consistency.apply_after_step=0 \
         

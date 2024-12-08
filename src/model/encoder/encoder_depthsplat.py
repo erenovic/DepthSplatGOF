@@ -290,6 +290,8 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         match_prob = F.interpolate(
             match_prob, size=depth.shape[-2:], mode='nearest')
 
+        match_entropy = -torch.sum(match_prob * torch.log(match_prob + 1e-6), dim=1, keepdim=True)
+
         # full_match_prob = F.interpolate(
         #     match_prob, size=depth.shape[-2:], mode='nearest')
         # match_prob = torch.max(full_match_prob, dim=1, keepdim=True)[0]  # [BV, 1, H, W]
@@ -418,6 +420,9 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         # Dump visualizations if needed.
         if visualization_dump is not None:
+            visualization_dump["entropy"] = rearrange(
+                match_entropy, "(b v) 1 h w -> b v h w", b=b, v=v
+            )
             visualization_dump["depth"] = rearrange(
                 depths, "b v (h w) srf s -> b v h w srf s", h=h, w=w
             )

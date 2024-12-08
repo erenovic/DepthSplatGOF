@@ -33,6 +33,7 @@ with install_import_hook(
     from src.visualization.annotation import add_label
     from src.misc.image_io import prep_image
     from src.visualization.vis_depth import depth_map, viz_depth_tensor
+    from src.visualization.vis_entropy import entropy_map
     from src.evaluation.metrics import compute_psnr, compute_ssim, compute_lpips
     from gaussian_hierarchy import create_hierarchy_and_merge
 
@@ -123,14 +124,16 @@ def save_model_depth_and_normal(
     h, w = decoder_output.normal[0].shape[-2:]
     normal = rearrange(decoder_output.normal[0], "v c h w -> v c (h w)")
 
-    # # Construct depth entropy image.
-    # depth_entropy = visualization_dump["depth_entropy_per_pixel"][0]
-    # depth_entropy = entropy_map(depth_entropy)
-    # depth_entropy = hcat(
-    #     add_label(vcat(*color_ctxt), f"Context ({ctxt_cam_ids})"),
-    #     add_label(vcat(*depth_entropy), "Depth Entropy"),
-    # )
-    # Image.fromarray(prep_image(depth_entropy)).save(save_dir / "depth_entropy.png")
+    # Construct depth entropy image.
+    depth_entropy = visualization_dump["entropy"][0]
+    depth_entropy = entropy_map(depth_entropy, map_name="viridis")
+    depth_entropy = (0.8 * depth_entropy) + (0.2 * color_ctxt)  # overlay images
+    color_depth_ctxt = (0.8 * ctxt_depths) + (0.2 * color_ctxt)  # overlay images
+    depth_entropy = hcat(
+        add_label(vcat(*color_depth_ctxt), f"Context ({ctxt_cam_ids})"),
+        add_label(vcat(*depth_entropy), "Depth Entropy"),
+    )
+    Image.fromarray(prep_image(depth_entropy)).save(save_dir / "depth_entropy.png")
 
     # transform to world space
     c2w = torch.stack([camera.extrinsics for camera in tgt_cameras])

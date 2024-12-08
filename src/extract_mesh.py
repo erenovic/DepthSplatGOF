@@ -235,7 +235,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         estimated_mesh: o3d.geometry.TriangleMesh = o3d.io.read_triangle_mesh(str(mesh_path))
         num_faces = np.asarray(estimated_mesh.triangles).shape[0]
         # Subsample number of faces to have a similar number of faces to training config
-        SUBSAMPLE_RATIO = (256 * 256) / (3 * 576 * 800)
+        SUBSAMPLE_RATIO = (256 * 256) / (576 * 800)
         tgt_number_of_triangles = int(num_faces * SUBSAMPLE_RATIO)
         print(cyan(f"Reducing number of faces from {num_faces} to {tgt_number_of_triangles}"))
 

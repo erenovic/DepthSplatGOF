@@ -8,6 +8,7 @@ from PIL import Image
 import json
 import numpy as np
 import cv2 as cv
+import itertools
 
 from ..dataset import DatasetCfgCommon
 from ..types import Stage
@@ -16,7 +17,7 @@ from src.logging import cyan
 from .camera_dataset import CameraDataset
 from ..dtu_preprocessing import load_K_Rt_from_P, scale_camera_params
 from ..shims.crop_shim import rescale_and_crop
-from .camera import Camera
+from .camera import Camera, get_intermediate_cameras
 from src.dataset.dtu_preprocessing import calculate_scale_matrix
 
 
@@ -111,11 +112,8 @@ class CameraDatasetDTUTest(CameraDataset):
             context_indices = context_indices.tolist()
             target_indices = target_indices.tolist()
 
-            task_indices = [0, 1, 2]
-            
             print(cyan(f"Context indices: {context_indices}"))
             print(cyan(f"Target indices: {target_indices}"))
-            print(cyan(f"Task indices: {task_indices}"))
 
             unscaled_extrinsics, unscaled_intrinsics, near_fars = self.load_cam_info_from_npy(
                 scene_path, context_indices
@@ -153,11 +151,10 @@ class CameraDatasetDTUTest(CameraDataset):
             intrinsics[:, 0] /= W
             intrinsics[:, 1] /= H
 
-            all_indices = list(set(task_indices + context_indices + target_indices))
+            all_indices = list(set(context_indices + target_indices))
 
             ctxt_cameras = []
             tgt_cameras = []
-            task_cameras = []
 
             for order, camera_index in enumerate(all_indices):
                 cam = Camera(
@@ -180,8 +177,15 @@ class CameraDatasetDTUTest(CameraDataset):
                     ctxt_cameras.append(cam)
                 if camera_index in target_indices:
                     tgt_cameras.append(cam)
-                if camera_index in task_indices:
-                    task_cameras.append(cam)
+            
+            task_cameras = []
+            for cam_a, cam_b in itertools.combinations(ctxt_cameras, 2):
+                intermediate_cams = get_intermediate_cameras(
+                    cam_a, cam_b, num_frames=10, smooth=False
+                )
+                task_cameras.extend(intermediate_cams)
+
+            print(cyan(f"Number of task cameras: {len(task_cameras)}"))
 
             yield (ctxt_cameras, tgt_cameras, task_cameras, test_num)
 
@@ -268,6 +272,16 @@ class CameraDatasetDTUTest(CameraDataset):
         vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
         return vertices.cpu().numpy()
     
+    @classmethod
+    def scale_vertices(cls, vertices, scale_matrix: Float[Tensor, "4 4"]):
+        """
+        The conversion of data from MVS dataset scales the extrinsics matrix with scale_matrix.
+        Now we apply this scaling effect on vertices.
+        """
+        vertices = torch.tensor(vertices, dtype=torch.float32).to(scale_matrix.device)
+        vertices = (vertices - scale_matrix[:3, 3][None]) / scale_matrix[0, 0]
+        return vertices.cpu().numpy()
+    
     def get_cameras_from_indices(
         self, 
         chosen_scene: str, 
@@ -287,23 +301,72 @@ class CameraDatasetDTUTest(CameraDataset):
                 if scene_path.name in scene_id:
                     break
 
-            image_paths = sorted((scene_path / "image").glob("*.png"))
-            images = self.convert_images(image_paths)
-            extrinsics, intrinsics = self.convert_poses(scene_path, tuple(images.shape))
+            unscaled_extrinsics, unscaled_intrinsics, near_fars = self.load_cam_info_from_npy(
+                scene_path, ctxt_cam_indices
+            ) # c2w, K, near_far
 
-            return self.cam_iterator(
-                intrinsics,
-                extrinsics,
-                ctxt_cam_indices,
-                tgt_cam_indices,
-                mesh_cam_indices,
-                image_paths,
-                self.near,
-                self.far,
+            image_paths = sorted((scene_path / "image").glob("*.png"))
+            images = self.convert_images(image_paths).to("cuda")
+
+            gt_H, gt_W = images.shape[-2:]
+
+            # Scale and crop the images into desired shape, modify intrinsics
+            images, intrinsics, _, _ = rescale_and_crop(
+                images, 
+                unscaled_intrinsics, 
                 tuple(self.cfg.image_shape),
-                scene_id,
-                test_num=test_num,
+                depths=None,
+                masks=None
             )
+            H, W = images.shape[-2:]
+
+            w2c = torch.inverse(unscaled_extrinsics)
+            scale_matrix, scale_factor = calculate_scale_matrix(
+                img_hw=(H, W), extrinsics=w2c, intrinsics=intrinsics,
+                near_fars=near_fars, factor=1.1
+            )
+            scale_matrix = torch.from_numpy(scale_matrix)
+
+            unnormalized_intrinsics, extrinsics, near_fars, _ = self.scale_camera_parameters(
+                intrinsics=intrinsics, extrinsics=w2c, depths=None,
+                scale_matrix=scale_matrix, scale_factor=scale_factor
+            )
+            
+            # Normalize the intrinsics
+            intrinsics = unnormalized_intrinsics.clone()
+            intrinsics[:, 0] /= W
+            intrinsics[:, 1] /= H
+
+            ctxt_cameras = []
+
+            for order, camera_index in enumerate(ctxt_cam_indices):
+                cam = Camera(
+                    colmap_id=f"{camera_index:04d}",
+                    image_name=f"{scene_id}_{camera_index:04d}",
+                    uid=camera_index,
+                    near=near_fars[order, 0:1], far=near_fars[order, 1:2],
+                    data_device=images.device,
+                    image=images[order],
+                    raw_image_shape=(gt_H, gt_W),
+                    extrinsics=extrinsics[order],
+                    intrinsics=intrinsics[order],
+                    extrinsics_render_view=unscaled_extrinsics[order],
+                    intrinsics_render_view=unnormalized_intrinsics[order],
+                    scale_matrix=scale_matrix,
+                    gt_alpha_mask=None,
+                ).to(images.device)
+
+                if camera_index in ctxt_cam_indices:
+                    ctxt_cameras.append(cam)
+                
+            task_cameras = []
+            for cam_a, cam_b in itertools.combinations(ctxt_cameras, 2):
+                intermediate_cams = get_intermediate_cameras(
+                    cam_a, cam_b, num_frames=10, smooth=False
+                )
+                task_cameras.extend(intermediate_cams)
+
+            return ctxt_cameras, ctxt_cameras, task_cameras, test_num
 
     def load_cam_info_from_npy(
         self,

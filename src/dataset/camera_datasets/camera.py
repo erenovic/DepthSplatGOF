@@ -190,13 +190,50 @@ def generate_cam_params_for_wobble(t: Tensor, cam_a: Camera, cam_b: Camera):
     return extrinsics @ tf, intrinsics
 
 
+def generate_cam_params_for_interpolation(t: Tensor, cam_a: Camera, cam_b: Camera):
+    cam_a_extrinsics = cam_a.extrinsics
+    cam_a_extrinsics_render_view = cam_a.extrinsics_render_view
+    cam_b_extrinsics = cam_b.extrinsics
+    cam_b_extrinsics_render_view = cam_b.extrinsics_render_view
+    cam_a_intrinsics = cam_a.intrinsics
+    cam_a_intrinsics_render_view = cam_a.intrinsics_render_view
+    cam_b_intrinsics = cam_b.intrinsics
+    cam_b_intrinsics_render_view = cam_b.intrinsics_render_view
+
+    extrinsics = interpolate_extrinsics(
+        initial=cam_a_extrinsics,
+        final=cam_b_extrinsics,
+        t=(t - 2),
+    )
+    intrinsics = interpolate_intrinsics(
+        initial=cam_a_intrinsics,
+        final=cam_b_intrinsics,
+        t=(t - 2),
+    )
+    extrinsics_render_view = interpolate_extrinsics(
+        initial=cam_a_extrinsics_render_view,
+        final=cam_b_extrinsics_render_view,
+        t=(t - 2),
+    )
+    intrinsics_render_view = interpolate_intrinsics(
+        initial=cam_a_intrinsics_render_view,
+        final=cam_b_intrinsics_render_view,
+        t=(t - 2),
+    )
+    return extrinsics, intrinsics, extrinsics_render_view, intrinsics_render_view
+
+
 def get_intermediate_cameras(cam_a: Camera, cam_b: Camera, num_frames: int = 150, smooth: bool = False):
     t = torch.linspace(0, 1, num_frames, dtype=torch.float32, device=cam_a.data_device)
     if smooth: t = (torch.cos(torch.pi * (t + 1)) + 1) / 2
     
-    extrinsics, intrinsics = generate_cam_params_for_wobble(t, cam_a, cam_b)
+    extrinsics, intrinsics, extrinsics_render_view, intrinsics_render_view = (
+        generate_cam_params_for_interpolation(t, cam_a, cam_b)
+    )
     extrinsics = extrinsics.squeeze(0)
     intrinsics = intrinsics.squeeze(0)
+    extrinsics_render_view = extrinsics_render_view.squeeze(0)
+    intrinsics_render_view = intrinsics_render_view.squeeze(0)
 
     cameras = [
         Camera(
@@ -207,8 +244,12 @@ def get_intermediate_cameras(cam_a: Camera, cam_b: Camera, num_frames: int = 150
             far=cam_a.zfar,
             data_device=cam_a.data_device,
             image=cam_a.original_image,     # These views have no ground truth image but we should never require images for mesh views
+            raw_image_shape=cam_a.raw_image_shape,
             extrinsics=extrinsics[index],
             intrinsics=intrinsics[index],
+            extrinsics_render_view=extrinsics_render_view[index],
+            intrinsics_render_view=intrinsics_render_view[index],
+            scale_matrix=cam_a.scale_matrix,
             gt_alpha_mask=None
         )
         for index in range(num_frames)

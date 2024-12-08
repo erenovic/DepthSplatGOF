@@ -189,9 +189,11 @@ class ViewerGui:
 
         for cam in self.cameras:
             img_id = cam.uid
-            wxyz = rotmat2qvec(cam.extrinsics[:3, :3].cpu().numpy())
-            translation = cam.extrinsics[:3, 3].cpu().numpy()
-
+            extr = cam.extrinsics
+            intr = cam.intrinsics
+            wxyz = rotmat2qvec(extr[:3, :3].cpu().numpy())
+            translation = extr[:3, 3].cpu().numpy()
+        
             frame = self.server.scene.add_frame(
                 f"/colmap/frame_{img_id}",
                 wxyz=wxyz,
@@ -202,7 +204,7 @@ class ViewerGui:
             self.frames.append(frame)
 
             H, W = cam.image_height, cam.image_width
-            fy = cam.intrinsics[1, 1].item() * H
+            fy = intr[1, 1].item() * H
             image = cam.original_image.cpu().numpy().transpose(1, 2, 0)
             frustum = self.server.scene.add_camera_frustum(
                 f"/colmap/frame_{img_id}/frustum",

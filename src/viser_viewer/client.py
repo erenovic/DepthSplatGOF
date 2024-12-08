@@ -92,7 +92,7 @@ class ClientThread(threading.Thread):
         extrinsics = get_extrinsics(cam.wxyz, cam.position).to(self.viewer.device)
         return intrinsics, extrinsics
         
-    def render_image(self, instrinsics, extrinsics):
+    def render_image(self, instrinsics: torch.Tensor, extrinsics: torch.Tensor):
         
         image = render(
             extrinsics=extrinsics.unsqueeze(0),

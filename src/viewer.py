@@ -6,6 +6,7 @@ from jaxtyping import install_import_hook
 import warnings
 import json
 import trimesh
+import numpy as np
 
 # Configure beartype and jaxtyping.
 with install_import_hook(
@@ -29,18 +30,20 @@ with install_import_hook(
 def view_scene(cfg_dict: DictConfig):
     cfg = load_typed_viewer_config(cfg_dict)
     set_cfg(cfg_dict)
-
+    
     assert cfg.scene_dir is not None, "Please provide a scene_dir to view the scene."
 
+    set_id = cfg.scene_dir.parent.parent.name
+
     print(cyan(f"Checking folder {cfg.scene_dir} for ply files."))
-    
+
     gaussian_path = cfg.scene_dir / "gaussians.ply"
     assert gaussian_path.exists(), "Please provide a gaussians.ply file."
-    
-    mesh_path = cfg.scene_dir / "tsdf_mesh" / "final_mesh.ply"
+
+    mesh_path = cfg.scene_dir / "gof_mesh" / "final_mesh.ply"
     assert mesh_path.exists(), "Please provide a final_mesh.ply file."
 
-    mesh_extraction_details_path = mesh_path.parent / "mesh_results.json"
+    mesh_extraction_details_path = cfg.scene_dir / "visual" / "rendering_results.json"
 
     with open(mesh_extraction_details_path, "r") as f:
         extraction_details = json.load(f)
@@ -52,7 +55,7 @@ def view_scene(cfg_dict: DictConfig):
 
     print(cyan(f"Context view ids: {context_view_ids}"))
 
-    dataset: CameraDataset = get_dataset(cfg.dataset, "test", step_tracker=None)
+    dataset: CameraDataset = get_dataset(cfg.dataset, "test", step_tracker=None, set_id=set_id)
 
     ctxt_cameras, _, _, _ = dataset.get_cameras_from_indices(
         scene_id, 
@@ -68,7 +71,7 @@ def view_scene(cfg_dict: DictConfig):
         device=torch.device("cuda")
     )
     mesh = trimesh.load(mesh_path)
-    mesh.vertices = dataset.scale_vertices(mesh.vertices)
+    mesh.vertices = dataset.scale_vertices(mesh.vertices, ctxt_cameras[0].scale_matrix)
 
     viser_viewer = ViewerGui(
         gaussians=gaussians, 

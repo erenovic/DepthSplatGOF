@@ -574,6 +574,7 @@ class MultiViewUniMatch(nn.Module):
 
         results_dict.update({"depth_preds": depth_preds})
         results_dict.update({"match_probs": match_probs})
+        results_dict.update({"cost_volume": cost_volume})   # TODO: Passing features might be better
 
         return results_dict
 

@@ -49,19 +49,11 @@ class FeatureVolume(nn.Module):
 
         self.minimum_visible_views = 1
 
+        pos_enc_num_freqs = 6
         self.pos_encoder = Embedding(
             in_channels=3,
-            N_freqs=6,
+            N_freqs=pos_enc_num_freqs,
         )
-
-        self.sdf_network = nn.Sequential(
-            nn.Linear(32, 16),
-            nn.ReLU(),
-            nn.Linear(16, 8),
-            nn.ReLU(),
-            nn.Linear(8, 1),
-        )
-
         self.transformation_scale = nn.Parameter(torch.tensor(1.0), requires_grad=True)
 
         self.sparse_costreg_net = SparseSequential(
@@ -74,6 +66,17 @@ class FeatureVolume(nn.Module):
             ToDense()
         )
 
+        sdf_input_dim = 32 + (3 * (2 * pos_enc_num_freqs + 1))
+        self.sdf_network = nn.Sequential(
+            nn.Linear(sdf_input_dim, sdf_input_dim//2),
+            nn.ReLU(),
+            nn.Linear(sdf_input_dim//2, sdf_input_dim//4),
+            nn.ReLU(),
+            nn.Linear(sdf_input_dim//4, 1),
+        )
+
+        self.feature_volume: None | Tensor = None
+
     def construct_3d_volume(
         self,
         features2D: Float[Tensor, "bv c h w"],
@@ -81,7 +84,7 @@ class FeatureVolume(nn.Module):
         intrinsics: Float[Tensor, "b v 3 3"],
         extrinsics: Float[Tensor, "b v 4 4"],
         img_shape: tuple[int, int],
-    ) -> Float[Tensor, "b c_out v1 v2 v3"]:
+    ) -> None:
         
         bs, v, _, _ = intrinsics.shape
 
@@ -137,8 +140,7 @@ class FeatureVolume(nn.Module):
         sparse_feat = SparseConvTensor(features=costvar_mean, indices=up_coords.type(torch.int32), spatial_shape=list(self.vol_dims), batch_size=bs)
 
         dense_feature_volume = self.sparse_costreg_net(sparse_feat)
-        return dense_feature_volume
-
+        self.feature_volume = dense_feature_volume
 
     def backproject_features(
         self, 
@@ -222,14 +224,20 @@ class FeatureVolume(nn.Module):
         del volume_sum, volume_sq_sum, counts
 
         return costvar_mean
+    
+    def get_sdf_from_feature_volume(
+        self, 
+        positions: Float[Tensor, "b 1 1 n_pts 3"]
+    ) -> Float[Tensor, "b n_pts 1"]:
+        
+        assert self.feature_volume is not None, "Feature volume is not constructed yet!"
 
-    def get_opacities_from_feature_volume(self, feature_volume, positions):
-        B = feature_volume.shape[0]
+        B = self.feature_volume.shape[0]
         N_PTS = positions.shape[-2]
 
         clamped_positions = positions.clamp(-1, 1)
 
-        sampled_features = grid_sample_3d(feature_volume, clamped_positions)
+        sampled_features = grid_sample_3d(self.feature_volume, clamped_positions)
 
         sampled_features = rearrange(
             sampled_features,
@@ -238,17 +246,33 @@ class FeatureVolume(nn.Module):
 
         B, N_PTS, _ = sampled_features.shape
 
-        breakpoint()
-
-        sdf_values = self.sdf_network(sampled_features.view(-1, sampled_features.shape[-1]))
-        sdf_values = sdf_values.view(B, N_PTS, 1)
-        opacities = torch.exp(- self.transformation_scale * (sdf_values ** 2))
-
-        # opacities_and_sdf_vals = torch.cat([opacities, sdf_values], dim=-1)
-
-        return opacities
+        embedded_positions = rearrange(
+            self.pos_encoder(clamped_positions),
+            "b 1 1 n_pts xyz -> b n_pts xyz"
+        )
         
+        sdf_values = self.sdf_network(
+            torch.cat(
+                [
+                    sampled_features.reshape(-1, sampled_features.shape[-1]),
+                    embedded_positions.reshape(-1, embedded_positions.shape[-1])
+                ], 
+                dim=-1
+            )
+        )
+        sdf_values = sdf_values.view(B, N_PTS, 1)
+        return sdf_values
 
+    def get_opacities_from_feature_volume(
+        self, 
+        positions: Float[Tensor, "b 1 1 n_pts 3"]
+    ) -> Float[Tensor, "b n_pts 1"]:
+        opacities = torch.exp(
+            - self.transformation_scale * (
+                self.get_sdf_from_feature_volume(positions) ** 2
+            )
+        )
+        return opacities
 
 
 # - checked for correctness

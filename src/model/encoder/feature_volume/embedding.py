@@ -1,6 +1,7 @@
 
 import torch
 import torch.nn as nn
+from torch import Tensor
 
 
 class Embedding(nn.Module):
@@ -21,7 +22,7 @@ class Embedding(nn.Module):
         else:
             self.freq_bands = torch.linspace(1, 2 ** (N_freqs - 1), N_freqs)
 
-    def forward(self, x):
+    def forward(self, x: Tensor) -> Tensor:
         """
         Embeds x to (x, sin(2^k x), cos(2^k x), ...)
         Different from the paper, "x" is also in the output
@@ -34,6 +35,7 @@ class Embedding(nn.Module):
             out: (B, self.out_channels)
         """
         out = [x]
+
         for freq in self.freq_bands:
             for func in self.funcs:
                 if self.normalize:

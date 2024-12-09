@@ -3,25 +3,22 @@ from typing import Literal, Optional, List, Tuple
 
 import torch
 from einops import rearrange, repeat
-from jaxtyping import Float
-from torch import Tensor, nn
+from torch import nn
+import torch.nn.functional as F
 
 from src.dataset.camera_datasets.camera import Camera
 from src.dataset.shims.patch_shim import apply_patch_shim
 from src.dataset.types import BatchedExample, DataShim
 from src.geometry.projection import sample_image_grid
-from ..types import Gaussians
-from .common.gaussian_adapter import GaussianAdapter, GaussianAdapterCfg
-from .encoder import Encoder
-from .visualization.encoder_visualizer_depthsplat_cfg import EncoderVisualizerDepthSplatCfg
+from src.model.types import Gaussians
+from src.model.encoder.common.gaussian_adapter import GaussianAdapter, GaussianAdapterCfg
+from src.model.encoder.encoder import Encoder
+from src.model.encoder.visualization.encoder_visualizer_depthsplat_cfg import EncoderVisualizerDepthSplatCfg
 
-import torchvision.transforms as T
-import torch.nn.functional as F
-
-from .unimatch.mv_unimatch import MultiViewUniMatch, set_num_views
-from .unimatch.ldm_unet.unet import UNetModel
-from .unimatch.feature_upsampler import ResizeConvFeatureUpsampler
-from .feature_volume import FeatureVolume
+from src.model.encoder.unimatch.mv_unimatch import MultiViewUniMatch, set_num_views
+from src.model.encoder.unimatch.ldm_unet.unet import UNetModel
+from src.model.encoder.unimatch.feature_upsampler import ResizeConvFeatureUpsampler
+from src.model.encoder.feature_volume.feature_volume import FeatureVolume
 
 
 @dataclass
@@ -179,10 +176,12 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                             num_gaussian_parameters, 3, 1, 1, padding_mode='replicate')
             )
 
+        vol_dim = 96
+        voxel_size = (1.0 - (-1.0)) / (vol_dim - 1)
         self.feature_volume = FeatureVolume(
-            vol_dims=(96, 96, 96),
+            vol_dims=(vol_dim, vol_dim, vol_dim),
             vol_origin=(-1.0, -1.0, -1.0),
-            voxel_size=0.02105263,
+            voxel_size=voxel_size,
         )
 
         # # Uncertainty mask takes the depth_prob_distr and generates a mask
@@ -425,7 +424,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 input_images=sh_input_images if self.cfg.init_sh_input_img else None,
             )
 
-        feature_volume = self.feature_volume.construct_3d_volume(
+        self.feature_volume.construct_3d_volume(
             features2D=features, 
             cost_volume=results_dict["cost_volume"],
             intrinsics=context["intrinsics"],
@@ -434,7 +433,6 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
 
         opacities = self.feature_volume.get_opacities_from_feature_volume(
-            feature_volume, 
             positions=rearrange(
                 gaussians.means,
                 "b v r srf spp xyz -> b () () (v r srf spp) xyz"
@@ -527,7 +525,8 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
             return {
                 "gaussians": gaussians,
-                "depths": depths
+                "depths": depths,
+                "depth_probs": results_dict['match_probs'][-1]  # [BV, D, H, W]
             }
 
         return gaussians

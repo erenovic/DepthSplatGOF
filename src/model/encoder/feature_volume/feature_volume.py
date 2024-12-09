@@ -7,6 +7,7 @@ import torch.nn.functional as F
 from einops import rearrange
 from spconv.pytorch import SparseConvTensor, SparseSequential, SubMConv3d, ToDense, SparseConvTranspose3d
 
+from .embedding import Embedding
 
 
 def generate_grid(n_vox, interval):
@@ -48,7 +49,10 @@ class FeatureVolume(nn.Module):
 
         self.minimum_visible_views = 1
 
-        self.pos_encoder = None
+        self.pos_encoder = Embedding(
+            in_channels=3,
+            N_freqs=6,
+        )
 
         self.sdf_network = nn.Sequential(
             nn.Linear(32, 16),
@@ -233,6 +237,9 @@ class FeatureVolume(nn.Module):
         )
 
         B, N_PTS, _ = sampled_features.shape
+
+        breakpoint()
+
         sdf_values = self.sdf_network(sampled_features.view(-1, sampled_features.shape[-1]))
         sdf_values = sdf_values.view(B, N_PTS, 1)
         opacities = torch.exp(- self.transformation_scale * (sdf_values ** 2))

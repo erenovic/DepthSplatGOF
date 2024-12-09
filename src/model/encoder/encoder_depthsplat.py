@@ -21,6 +21,7 @@ import torch.nn.functional as F
 from .unimatch.mv_unimatch import MultiViewUniMatch, set_num_views
 from .unimatch.ldm_unet.unet import UNetModel
 from .unimatch.feature_upsampler import ResizeConvFeatureUpsampler
+from .feature_volume import FeatureVolume
 
 
 @dataclass
@@ -155,8 +156,8 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         # predict gaussian parameters: scale, q, sh
         num_gaussian_parameters = self.gaussian_adapter.d_in + 2
 
-        # predict opacity
-        num_gaussian_parameters += 1
+        # # predict opacity (try using SDF network for that)
+        # num_gaussian_parameters += 1
 
         # concat(img, features, unet_out, match_prob)
         in_channels = 3 + feature_upsampler_channels + channels + 1
@@ -177,6 +178,12 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 nn.Conv2d(num_gaussian_parameters * 2,
                             num_gaussian_parameters, 3, 1, 1, padding_mode='replicate')
             )
+
+        self.feature_volume = FeatureVolume(
+            vol_dims=(96, 96, 96),
+            vol_origin=(-1.0, -1.0, -1.0),
+            voxel_size=0.02105263,
+        )
 
         # # Uncertainty mask takes the depth_prob_distr and generates a mask
         # # close to 1 for certain depths and close to 0 for uncertain depths
@@ -360,8 +367,8 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             b *= num_depths
 
         # [B, V, H*W, 1, 1]
-        opacities = raw_gaussians[..., :1].sigmoid().unsqueeze(-1)
-        raw_gaussians = raw_gaussians[..., 1:]
+        # opacities = raw_gaussians[..., :1].sigmoid().unsqueeze(-1)
+        # raw_gaussians = raw_gaussians[..., 1:]
         
         # Convert the features and depths into Gaussians.
         xy_ray, _ = sample_image_grid((h, w), device)
@@ -390,7 +397,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 rearrange(xy_ray, "b v r srf xy -> b v r srf () xy"),
                 # depths.detach(),
                 depths,
-                opacities,
+                # opacities,
                 rearrange(
                     gaussians[..., 2:],
                     "b v r srf c -> b v r srf () c",
@@ -409,7 +416,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 rearrange(xy_ray, "b v r srf xy -> b v r srf () xy"),
                 # depths.detach(),
                 depths,
-                opacities,
+                # opacities,
                 rearrange(
                     gaussians[..., 2:],
                     "b v r srf c -> b v r srf () c",
@@ -417,6 +424,28 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 (h, w),
                 input_images=sh_input_images if self.cfg.init_sh_input_img else None,
             )
+
+        feature_volume = self.feature_volume.construct_3d_volume(
+            features2D=features, 
+            cost_volume=results_dict["cost_volume"],
+            intrinsics=context["intrinsics"],
+            extrinsics=context["extrinsics"],
+            img_shape=(h, w),
+        )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
+
+        opacities = self.feature_volume.get_opacities_from_feature_volume(
+            feature_volume, 
+            positions=rearrange(
+                gaussians.means,
+                "b v r srf spp xyz -> b () () (v r srf spp) xyz"
+            ),
+        )
+        _, V, R, SRF, SPP, _ = gaussians.means.shape
+        opacities = rearrange(
+            opacities,
+            "b (v r srf spp) c -> b v r srf spp c", v=V, r=R, srf=SRF, spp=SPP
+        )[..., 0]
+        gaussians.opacities = opacities
 
         # Dump visualizations if needed.
         if visualization_dump is not None:

@@ -169,6 +169,7 @@ class ModelWrapper(LightningModule):
 
         if isinstance(gaussians, dict):
             pred_depths = gaussians["depths"]
+            pred_depth_probs = gaussians["depth_probs"]
             gaussians = gaussians["gaussians"]
 
         batch_size = batch["target"]["extrinsics"].size(0)
@@ -293,6 +294,16 @@ class ModelWrapper(LightningModule):
                     self.global_step,
                     l1_loss=self.train_cfg.l1_loss,
                     clamp_large_error=self.train_cfg.train_ignore_large_loss,
+                    valid_depth_mask=valid_depth_mask,
+                )
+            elif loss_fn.name == "sdf_regularization":
+                loss: Tensor = loss_fn.forward(
+                    output,
+                    pred_depth_probs,
+                    sdf_func=self.encoder.feature_volume.get_sdf_from_feature_volume,
+                    batch=batch,
+                    gaussians=gaussians,
+                    global_step=self.global_step,
                     valid_depth_mask=valid_depth_mask,
                 )
             elif loss_fn.name == "depth_predictor_teacher":

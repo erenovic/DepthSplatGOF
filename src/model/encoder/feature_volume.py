@@ -1,0 +1,400 @@
+
+import torch
+from jaxtyping import Float
+from torch import Tensor
+from torch import nn
+import torch.nn.functional as F
+from einops import rearrange
+from spconv.pytorch import SparseConvTensor, SparseSequential, SubMConv3d, ToDense, SparseConvTranspose3d
+
+
+
+def generate_grid(n_vox, interval):
+    """
+    generate grid
+    if 3D volume, grid[:,:,x,y,z]  = (x,y,z)
+    :param n_vox:
+    :param interval:
+    :return:
+    """
+    with torch.no_grad():
+        # Create voxel grid
+        grid_range = [torch.arange(0, n_vox[axis], interval) for axis in range(3)]
+        grid = torch.stack(torch.meshgrid(grid_range[0], grid_range[1], grid_range[2]))  # 3 dx dy dz
+        # ! don't create tensor on gpu; imbalanced gpu memory in ddp mode
+        grid = grid.type(torch.float32)  # 1 3 dx dy dz
+
+    return grid
+
+
+class FeatureVolume(nn.Module):
+    def __init__(
+        self, 
+        vol_dims: tuple[int, int, int], 
+        vol_origin: tuple[float, float, float],
+        voxel_size: float
+    ):
+        super().__init__()
+
+        self.register_buffer(
+            "vol_dims",
+            torch.tensor(vol_dims, dtype=torch.int32)
+        )
+        self.voxel_size = voxel_size
+        self.register_buffer(
+            "vol_origin",
+            torch.tensor(vol_origin, dtype=torch.float32)
+        )
+
+        self.minimum_visible_views = 1
+
+        self.pos_encoder = None
+
+        self.sdf_network = nn.Sequential(
+            nn.Linear(32, 16),
+            nn.ReLU(),
+            nn.Linear(16, 8),
+            nn.ReLU(),
+            nn.Linear(8, 1),
+        )
+
+        self.transformation_scale = nn.Parameter(torch.tensor(1.0), requires_grad=True)
+
+        self.sparse_costreg_net = SparseSequential(
+            SubMConv3d(128, 64, 3),
+            nn.ReLU(),
+            SubMConv3d(64, 32, 3, indice_key="subm0"),
+            nn.ReLU(),
+            SubMConv3d(32, 32, 3, indice_key="subm0"),
+            nn.ReLU(),
+            ToDense()
+        )
+
+    def construct_3d_volume(
+        self,
+        features2D: Float[Tensor, "bv c h w"],
+        cost_volume: Float[Tensor, "bv d h_down w_down"],
+        intrinsics: Float[Tensor, "b v 3 3"],
+        extrinsics: Float[Tensor, "b v 4 4"],
+        img_shape: tuple[int, int],
+    ) -> Float[Tensor, "b c_out v1 v2 v3"]:
+        
+        bs, v, _, _ = intrinsics.shape
+
+        coords = generate_grid(self.vol_dims, 1)
+        coords = coords.view(3, -1).to(intrinsics.device)  # [3, num_pts]
+
+        # Prepend a batch index to the flattened coordinates and repeat for each batch
+        up_coords = []
+        for b in range(bs):
+            up_coords.append(
+                torch.cat([torch.ones(1, coords.shape[-1]).to(coords.device) * b, coords])
+            )
+        up_coords = torch.cat(up_coords, dim=1).permute(1, 0).contiguous()
+
+        # TODO: Backprojection is probably wrong now!
+        multiview_feature_volume, multiview_volume_mask = self.backproject_features(
+            coords=up_coords, 
+            features2D=features2D, 
+            intrinsics=intrinsics, 
+            extrinsics=extrinsics,
+            img_shape=img_shape,
+            return_only_mask=False
+        )
+        frustum_mask = torch.sum(multiview_volume_mask, dim=-1) > self.minimum_visible_views  # ! here should be large
+        multiview_feature_volume = multiview_feature_volume[frustum_mask]
+        multiview_volume_mask = multiview_volume_mask[frustum_mask]
+        up_coords = up_coords[frustum_mask]  # [num_pts_valid, 4]
+
+        # multiview_feature_volume, multiview_volume_mask = self.backproject_features(
+        #     coords=up_coords,
+        #     features2D=features2D,
+        #     intrinsics=intrinsics,
+        #     extrinsics=extrinsics,
+        #     img_shape=img_shape,
+        #     return_only_mask=False
+        # )
+        # multiview_volume_features = rearrange(
+        #     multiview_volume_features, 
+        #     "(b n_pts) v c -> b n_pts, v c", b=bs
+        # )
+        # multiview_volume_mask = rearrange(
+        #     multiview_volume_mask, 
+        #     "(b n_pts) v -> b n_pts, v", b=bs
+        # )
+
+        # frustum_mask = torch.sum(frustum_mask, dim=-1) > minimum_visible_views  # ! here should be large
+        # up_coords = up_coords[frustum_mask]  # [num_pts_valid, 4]
+
+        # Aggregate features
+        costvar_mean = self.aggregate_features(multiview_feature_volume, multiview_volume_mask)
+
+        # directly use sparse tensor to avoid point2voxel operations
+        sparse_feat = SparseConvTensor(features=costvar_mean, indices=up_coords.type(torch.int32), spatial_shape=list(self.vol_dims), batch_size=bs)
+
+        dense_feature_volume = self.sparse_costreg_net(sparse_feat)
+        return dense_feature_volume
+
+
+    def backproject_features(
+        self, 
+        coords: Float[Tensor, "num_pts 4"],
+        features2D: Float[Tensor, "bv c h w"],
+        intrinsics: Float[Tensor, "b n_views 3 3"],
+        extrinsics: Float[Tensor, "b n_views 4 4"],
+        img_shape: tuple[int, int],
+        return_only_mask: bool
+    ):
+        device = features2D.device
+        bs, n_views, _, _ = intrinsics.shape
+
+        features2D = rearrange(features2D, "(bs v) c h w -> bs v c h w", bs=bs)
+
+        _, _, c, h, w = features2D.shape
+
+        feature_volume_all = torch.zeros(coords.shape[0], n_views, c).to(device)
+        mask_volume_all = torch.zeros([coords.shape[0], n_views], dtype=torch.int32).to(device)
+
+        for batch in range(bs):
+            batch_ind = torch.nonzero(coords[:, 0] == batch).squeeze(1)
+            coords_batch = coords[batch_ind][:, 1:]
+
+            coords_batch = coords_batch.view(-1, 3)
+            origin_batch = self.vol_origin.unsqueeze(0)
+            feats_batch = features2D[batch]
+            # proj_batch = KRcam[:, batch]
+
+            # Get coordinates of the grid
+            grid_batch = coords_batch * self.voxel_size + origin_batch.float()
+            rs_grid = grid_batch.unsqueeze(0).expand(n_views, -1, -1)
+            rs_grid = rs_grid.permute(0, 2, 1).contiguous()
+            n_voxels = rs_grid.shape[-1]
+            rs_grid = torch.cat([rs_grid, torch.ones([n_views, 1, n_voxels]).to(device)], dim=1)
+
+            # Project grid
+            # extrinsics: c2w, we take its inverse for w2c
+            proj_batch = intrinsics[batch] @ extrinsics[batch].inverse()[:, :3]
+            im_p = proj_batch @ rs_grid  # - transform world pts to image UV space
+            im_x, im_y, im_z = im_p[:, 0], im_p[:, 1], im_p[:, 2]
+            im_x = im_x / im_z
+            im_y = im_y / im_z
+            im_grid = torch.stack([2 * im_x - 1, 2 * im_y - 1], dim=-1)
+
+            mask = (im_grid.abs() <= 1)
+            mask = (mask.sum(dim=-1) == 2) & (im_z > 0)
+            mask = mask.permute(1, 0).contiguous()  # [num_pts, nviews]
+
+            mask_volume_all[batch_ind] = mask.to(torch.int32)
+
+            if return_only_mask:
+                continue 
+
+            # feats_batch = feats_batch.view(n_views, c, h, w)
+            im_grid = im_grid.view(n_views, 1, -1, 2)
+
+            features = F.grid_sample(feats_batch, im_grid, padding_mode='zeros', align_corners=True)
+
+            features = features.view(n_views, c, -1)
+            features = features.permute(2, 0, 1).contiguous()  # [num_pts, nviews, c]
+
+            feature_volume_all[batch_ind] = features
+
+        return feature_volume_all, mask_volume_all
+
+    def aggregate_features(self, multiview_features, multiview_masks):
+        num_pts, n_views, C = multiview_features.shape
+
+        counts = torch.sum(multiview_masks, dim=1, keepdim=False)  # [num_pts]
+
+        assert torch.all(counts > 0)  # the point is visible for at least 1 view
+
+        volume_sum = torch.sum(multiview_features, dim=1, keepdim=False)  # [num_pts, C]
+        volume_sq_sum = torch.sum(multiview_features ** 2, dim=1, keepdim=False)
+        del multiview_features
+
+        counts = 1. / (counts + 1e-5)
+        costvar = volume_sq_sum * counts[:, None] - (volume_sum * counts[:, None]) ** 2
+        costvar_mean = torch.cat([costvar, volume_sum * counts[:, None]], dim=1)
+        del volume_sum, volume_sq_sum, counts
+
+        return costvar_mean
+
+    def get_opacities_from_feature_volume(self, feature_volume, positions):
+        B = feature_volume.shape[0]
+        N_PTS = positions.shape[-2]
+
+        clamped_positions = positions.clamp(-1, 1)
+
+        sampled_features = grid_sample_3d(feature_volume, clamped_positions)
+
+        sampled_features = rearrange(
+            sampled_features,
+            "b c x y n_pts -> b (n_pts x y) c"
+        )
+
+        B, N_PTS, _ = sampled_features.shape
+        sdf_values = self.sdf_network(sampled_features.view(-1, sampled_features.shape[-1]))
+        sdf_values = sdf_values.view(B, N_PTS, 1)
+        opacities = torch.exp(- self.transformation_scale * (sdf_values ** 2))
+
+        # opacities_and_sdf_vals = torch.cat([opacities, sdf_values], dim=-1)
+
+        return opacities
+        
+
+
+
+# - checked for correctness
+def grid_sample_3d(volume, optical):
+    """
+    bilinear sampling cannot guarantee continuous first-order gradient
+    mimic pytorch grid_sample function
+    The 8 corner points of a volume noted as: 4 points (front view); 4 points (back view)
+    fnw (front north west) point
+    bse (back south east) point
+    :param volume: [B, C, X, Y, Z]
+    :param optical: [B, x, y, z, 3]
+    :return:
+    """
+    N, C, ID, IH, IW = volume.shape
+    _, D, H, W, _ = optical.shape
+
+    ix = optical[..., 0]
+    iy = optical[..., 1]
+    iz = optical[..., 2]
+
+    ix = ((ix + 1) / 2) * (IW - 1)
+    iy = ((iy + 1) / 2) * (IH - 1)
+    iz = ((iz + 1) / 2) * (ID - 1)
+
+    mask_x = (ix > 0) & (ix < IW)
+    mask_y = (iy > 0) & (iy < IH)
+    mask_z = (iz > 0) & (iz < ID)
+
+    mask = mask_x & mask_y & mask_z  # [B, x, y, z]
+    mask = mask[:, None, :, :, :].repeat(1, C, 1, 1, 1)  # [B, C, x, y, z]
+
+    with torch.no_grad():
+        # back north west
+        ix_bnw = torch.floor(ix)
+        iy_bnw = torch.floor(iy)
+        iz_bnw = torch.floor(iz)
+
+        ix_bne = ix_bnw + 1
+        iy_bne = iy_bnw
+        iz_bne = iz_bnw
+
+        ix_bsw = ix_bnw
+        iy_bsw = iy_bnw + 1
+        iz_bsw = iz_bnw
+
+        ix_bse = ix_bnw + 1
+        iy_bse = iy_bnw + 1
+        iz_bse = iz_bnw
+
+        # front view
+        ix_fnw = ix_bnw
+        iy_fnw = iy_bnw
+        iz_fnw = iz_bnw + 1
+
+        ix_fne = ix_bnw + 1
+        iy_fne = iy_bnw
+        iz_fne = iz_bnw + 1
+
+        ix_fsw = ix_bnw
+        iy_fsw = iy_bnw + 1
+        iz_fsw = iz_bnw + 1
+
+        ix_fse = ix_bnw + 1
+        iy_fse = iy_bnw + 1
+        iz_fse = iz_bnw + 1
+
+    # back view
+    bnw = (ix_fse - ix) * (iy_fse - iy) * (iz_fse - iz)  # smaller volume, larger weight
+    bne = (ix - ix_fsw) * (iy_fsw - iy) * (iz_fsw - iz)
+    bsw = (ix_fne - ix) * (iy - iy_fne) * (iz_fne - iz)
+    bse = (ix - ix_fnw) * (iy - iy_fnw) * (iz_fnw - iz)
+
+    # front view
+    fnw = (ix_bse - ix) * (iy_bse - iy) * (iz - iz_bse)  # smaller volume, larger weight
+    fne = (ix - ix_bsw) * (iy_bsw - iy) * (iz - iz_bsw)
+    fsw = (ix_bne - ix) * (iy - iy_bne) * (iz - iz_bne)
+    fse = (ix - ix_bnw) * (iy - iy_bnw) * (iz - iz_bnw)
+
+    with torch.no_grad():
+        # back view
+        torch.clamp(ix_bnw, 0, IW - 1, out=ix_bnw)
+        torch.clamp(iy_bnw, 0, IH - 1, out=iy_bnw)
+        torch.clamp(iz_bnw, 0, ID - 1, out=iz_bnw)
+
+        torch.clamp(ix_bne, 0, IW - 1, out=ix_bne)
+        torch.clamp(iy_bne, 0, IH - 1, out=iy_bne)
+        torch.clamp(iz_bne, 0, ID - 1, out=iz_bne)
+
+        torch.clamp(ix_bsw, 0, IW - 1, out=ix_bsw)
+        torch.clamp(iy_bsw, 0, IH - 1, out=iy_bsw)
+        torch.clamp(iz_bsw, 0, ID - 1, out=iz_bsw)
+
+        torch.clamp(ix_bse, 0, IW - 1, out=ix_bse)
+        torch.clamp(iy_bse, 0, IH - 1, out=iy_bse)
+        torch.clamp(iz_bse, 0, ID - 1, out=iz_bse)
+
+        # front view
+        torch.clamp(ix_fnw, 0, IW - 1, out=ix_fnw)
+        torch.clamp(iy_fnw, 0, IH - 1, out=iy_fnw)
+        torch.clamp(iz_fnw, 0, ID - 1, out=iz_fnw)
+
+        torch.clamp(ix_fne, 0, IW - 1, out=ix_fne)
+        torch.clamp(iy_fne, 0, IH - 1, out=iy_fne)
+        torch.clamp(iz_fne, 0, ID - 1, out=iz_fne)
+
+        torch.clamp(ix_fsw, 0, IW - 1, out=ix_fsw)
+        torch.clamp(iy_fsw, 0, IH - 1, out=iy_fsw)
+        torch.clamp(iz_fsw, 0, ID - 1, out=iz_fsw)
+
+        torch.clamp(ix_fse, 0, IW - 1, out=ix_fse)
+        torch.clamp(iy_fse, 0, IH - 1, out=iy_fse)
+        torch.clamp(iz_fse, 0, ID - 1, out=iz_fse)
+
+    # xxx = volume[:, :, iz_bnw.long(), iy_bnw.long(), ix_bnw.long()]
+    volume = volume.view(N, C, ID * IH * IW)
+    # yyy = volume[:, :, (iz_bnw * ID + iy_bnw * IW + ix_bnw).long()]
+
+    # back view
+    bnw_val = torch.gather(volume, 2,
+                           (iz_bnw * ID ** 2 + iy_bnw * IW + ix_bnw).long().view(N, 1, D * H * W).repeat(1, C, 1))
+    bne_val = torch.gather(volume, 2,
+                           (iz_bne * ID ** 2 + iy_bne * IW + ix_bne).long().view(N, 1, D * H * W).repeat(1, C, 1))
+    bsw_val = torch.gather(volume, 2,
+                           (iz_bsw * ID ** 2 + iy_bsw * IW + ix_bsw).long().view(N, 1, D * H * W).repeat(1, C, 1))
+    bse_val = torch.gather(volume, 2,
+                           (iz_bse * ID ** 2 + iy_bse * IW + ix_bse).long().view(N, 1, D * H * W).repeat(1, C, 1))
+
+    # front view
+    fnw_val = torch.gather(volume, 2,
+                           (iz_fnw * ID ** 2 + iy_fnw * IW + ix_fnw).long().view(N, 1, D * H * W).repeat(1, C, 1))
+    fne_val = torch.gather(volume, 2,
+                           (iz_fne * ID ** 2 + iy_fne * IW + ix_fne).long().view(N, 1, D * H * W).repeat(1, C, 1))
+    fsw_val = torch.gather(volume, 2,
+                           (iz_fsw * ID ** 2 + iy_fsw * IW + ix_fsw).long().view(N, 1, D * H * W).repeat(1, C, 1))
+    fse_val = torch.gather(volume, 2,
+                           (iz_fse * ID ** 2 + iy_fse * IW + ix_fse).long().view(N, 1, D * H * W).repeat(1, C, 1))
+
+    out_val = (
+        # back
+            bnw_val.view(N, C, D, H, W) * bnw.view(N, 1, D, H, W) +
+            bne_val.view(N, C, D, H, W) * bne.view(N, 1, D, H, W) +
+            bsw_val.view(N, C, D, H, W) * bsw.view(N, 1, D, H, W) +
+            bse_val.view(N, C, D, H, W) * bse.view(N, 1, D, H, W) +
+            # front
+            fnw_val.view(N, C, D, H, W) * fnw.view(N, 1, D, H, W) +
+            fne_val.view(N, C, D, H, W) * fne.view(N, 1, D, H, W) +
+            fsw_val.view(N, C, D, H, W) * fsw.view(N, 1, D, H, W) +
+            fse_val.view(N, C, D, H, W) * fse.view(N, 1, D, H, W)
+
+    )
+
+    # * zero padding
+    out_val = torch.where(mask, out_val, torch.zeros_like(out_val).float().to(out_val.device))
+
+    return out_val

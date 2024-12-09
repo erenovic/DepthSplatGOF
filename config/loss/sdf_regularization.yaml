@@ -1,0 +1,6 @@
+sdf_regularization:
+  weight: 0.1
+  apply_after_step: 0
+  warmup_steps: -1
+  has_weight_schedule: false
+  truncation_threshold: 0.02

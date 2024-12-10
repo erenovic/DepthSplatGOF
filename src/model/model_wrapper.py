@@ -22,7 +22,10 @@ import math
 from ..dataset.data_module import get_data_shim
 from ..dataset.types import BatchedExample
 from ..dataset import DatasetCfg
-from ..evaluation.metrics import compute_lpips, compute_psnr, compute_ssim
+from ..evaluation.metrics import (
+    compute_lpips, compute_psnr, compute_ssim, 
+    compute_abs_rel, compute_rmse, compute_l1_error
+)
 from ..global_cfg import get_cfg
 from ..loss import Loss
 from ..loss.loss_depth_normal_consistency import LossDepthNormalConsistency
@@ -43,7 +46,8 @@ from ..visualization.color_map import apply_color_map_to_image
 from ..visualization.layout import add_border, hcat, vcat
 from ..visualization.validation_in_3d import render_cameras, render_projections
 from .decoder.decoder import Decoder, DepthRenderingMode, DecoderOutput
-from .encoder import Encoder
+# from .encoder import Encoder
+from .encoder.encoder_depthsplat import EncoderDepthSplat
 from .types import Gaussians
 from .encoder.visualization.encoder_visualizer import EncoderVisualizer
 from src.loss.loss_depth import LossDepth, LossDepthCfgWrapper, LossDepthCfg
@@ -126,7 +130,7 @@ class ModelWrapper(LightningModule):
         optimizer_cfg: OptimizerCfg,
         test_cfg: TestCfg,
         train_cfg: TrainCfg,
-        encoder: Encoder,
+        encoder: EncoderDepthSplat,
         encoder_visualizer: Optional[EncoderVisualizer],
         decoder: Decoder,
         losses: list[Loss],
@@ -524,6 +528,7 @@ class ModelWrapper(LightningModule):
 
         self.log("info/gaussian_min_scale_norm", gaussians.scales.norm(dim=-1).min())
         self.log("info/gaussian_max_scale_norm", gaussians.scales.norm(dim=-1).max())
+        self.log("info/opacity_multiplier", self.encoder.feature_volume.transformation_scale.item())
 
         # Tell the data loader processes about the current step.
         if self.step_tracker is not None:
@@ -1116,7 +1121,7 @@ class ModelWrapper(LightningModule):
 
         # evaluate depth
         if self.train_cfg.viz_depth:
-            for score_tag in ("abs_rel", "rmse", "a1"):
+            for score_tag in ("depth/abs_rel", "depth/rmse", "depth/l1_error"):
                 scores_dict[score_tag] = {}
                 for method_tag in ("deterministic", "probabilistic"):
                     scores_dict[score_tag][method_tag] = []
@@ -1153,8 +1158,24 @@ class ModelWrapper(LightningModule):
                 if isinstance(gaussians_probabilistic, dict):
                     pred_depths = gaussians_probabilistic["depths"]
                     if "depth" in batch["context"]:
-                        depth_gt = batch["context"]["depth"]
+                        depth_gt = batch["context"]["depth"][0]
                     gaussians_probabilistic = gaussians_probabilistic["gaussians"]
+
+            if ("depth" in batch["context"]) and (self.train_cfg.viz_depth):
+                # Compute validation metrics for depth.
+                tags = ["probabilistic"]
+                depths = [pred_depths[0]]
+    
+                for tag, depth in zip(tags, depths):
+                    scores_dict["depth/abs_rel"][tag].append(
+                        compute_abs_rel(depth_gt, depth).mean().item()
+                    )
+                    scores_dict["depth/rmse"][tag].append(
+                        compute_rmse(depth_gt, depth).mean().item()
+                    )
+                    scores_dict["depth/l1_error"][tag].append(
+                        compute_l1_error(depth_gt, depth).mean().item()
+                    )
 
             if not self.train_cfg.forward_depth_only:
                 with self.benchmarker.time("decoder", num_calls=v):
@@ -1419,10 +1440,20 @@ class ModelWrapper(LightningModule):
         elif self.optimizer_cfg.lr_monodepth > 0:
             pretrained_params = []
             new_params = []
+            feature_volume_params = []
+            transformation_scale_params = []
+            feat_vol_lr = 0.002
+            trans_scale_lr = 0.005
+
+            [name for name, _ in self.named_parameters()]
 
             for name, param in self.named_parameters():
                 if "pretrained" in name:
                     pretrained_params.append(param)
+                elif "feature_volume.transformation_scale" in name:
+                    transformation_scale_params.append(param)
+                elif "feature_volume" in name:
+                    feature_volume_params.append(param)
                 else:
                     new_params.append(param)
 
@@ -1433,13 +1464,15 @@ class ModelWrapper(LightningModule):
                         "lr": self.optimizer_cfg.lr_monodepth,
                     },
                     {"params": new_params, "lr": self.optimizer_cfg.lr},
+                    {"params": feature_volume_params, "lr": feat_vol_lr},
+                    {"params": transformation_scale_params, "lr": trans_scale_lr},
                 ],
                 weight_decay=self.optimizer_cfg.weight_decay,
             )
 
             scheduler = torch.optim.lr_scheduler.OneCycleLR(
                 optimizer,
-                [self.optimizer_cfg.lr_monodepth, self.optimizer_cfg.lr],
+                [self.optimizer_cfg.lr_monodepth, self.optimizer_cfg.lr, feat_vol_lr, trans_scale_lr],
                 self.trainer.max_steps + 10,
                 pct_start=0.01,
                 cycle_momentum=False,

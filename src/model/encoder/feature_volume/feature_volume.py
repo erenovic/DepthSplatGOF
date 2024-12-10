@@ -54,7 +54,7 @@ class FeatureVolume(nn.Module):
             in_channels=3,
             N_freqs=pos_enc_num_freqs,
         )
-        self.transformation_scale = nn.Parameter(torch.tensor(1.0), requires_grad=True)
+        self.transformation_scale = nn.Parameter(torch.tensor(100.0), requires_grad=True)
 
         self.sparse_costreg_net = SparseSequential(
             SubMConv3d(128, 64, 3),

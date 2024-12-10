@@ -50,3 +50,75 @@ def compute_ssim(
         for gt, hat in zip(ground_truth, predicted)
     ]
     return torch.tensor(ssim, dtype=predicted.dtype, device=predicted.device)
+
+
+@torch.no_grad
+def compute_abs_rel(
+    ground_truth: Float[Tensor, "view height width"],
+    predicted: Float[Tensor, "view height width"],
+) -> Float[Tensor, " view"]:
+    """
+    Calculate Absolute Relative Error (Abs Rel).
+    abs_rel = mean(|depth_pred - depth_gt| / depth_gt)
+    """
+    mask = ground_truth > 0  # Mask to avoid division by zero
+    batch_ids = torch.arange(ground_truth.shape[0], device=ground_truth.device)[..., None, None]
+    batch_ids = batch_ids.expand_as(ground_truth)
+    masked_batch_ids = batch_ids[mask]
+    
+    error = torch.abs(predicted[mask] - ground_truth[mask]) / ground_truth[mask]
+    
+    # Calculate mean error per batch
+    batchwise_mean_error = torch.zeros(ground_truth.shape[0], device=ground_truth.device)
+    for batch_id in range(ground_truth.shape[0]):
+        batchwise_mean_error[batch_id] = error[masked_batch_ids == batch_id].mean()
+
+    return batchwise_mean_error
+
+
+@torch.no_grad
+def compute_rmse(
+    ground_truth: Float[Tensor, "view height width"],  
+    predicted: Float[Tensor, "view height width"],
+) -> Float[Tensor, " view"]:
+    """
+    Calculate Root Mean Squared Error (RMSE).
+    rmse = sqrt(mean((depth_pred - depth_gt)^2))
+    """
+    mask = ground_truth > 0  # Mask to avoid division by zero
+    batch_ids = torch.arange(ground_truth.shape[0], device=ground_truth.device)[..., None, None]
+    batch_ids = batch_ids.expand_as(ground_truth)
+    masked_batch_ids = batch_ids[mask]
+
+    error = (predicted[mask] - ground_truth[mask]) ** 2
+
+    # Calculate mean error per batch
+    batchwise_mean_error = torch.zeros(ground_truth.shape[0], device=ground_truth.device)
+    for batch_id in range(ground_truth.shape[0]):
+        batchwise_mean_error[batch_id] = error[masked_batch_ids == batch_id].mean()
+
+    return batchwise_mean_error
+
+
+@torch.no_grad
+def compute_l1_error(
+    ground_truth: Float[Tensor, "view height width"],  
+    predicted: Float[Tensor, "view height width"],
+) -> Float[Tensor, " view"]:
+    """
+    Calculate Root Mean Squared Error (RMSE).
+    rmse = sqrt(mean((depth_pred - depth_gt)^2))
+    """
+    mask = ground_truth > 0  # Mask to avoid invalid values
+    batch_ids = torch.arange(ground_truth.shape[0], device=ground_truth.device)[..., None, None]
+    batch_ids = batch_ids.expand_as(ground_truth)
+    masked_batch_ids = batch_ids[mask]
+
+    error = torch.abs(predicted[mask] - ground_truth[mask])
+    
+    # Calculate mean error per batch
+    batchwise_mean_error = torch.zeros(ground_truth.shape[0], device=ground_truth.device)
+    for batch_id in range(ground_truth.shape[0]):
+        batchwise_mean_error[batch_id] = error[masked_batch_ids == batch_id].mean()
+
+    return batchwise_mean_error

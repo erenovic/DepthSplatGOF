@@ -66,8 +66,10 @@ class LossSDFRegularization(
         B, V, _, H, W = batch["context"]["image"].shape
         extr = batch["context"]["extrinsics"]
         intr = batch["context"]["intrinsics"]
-        n_rays = 16
-        n_samples_per_ray = 16
+        n_rays = 1000
+        n_near_samples_per_ray = 11
+        n_far_samples_per_ray = 64
+        n_samples_per_ray = n_near_samples_per_ray + n_far_samples_per_ray
 
         with torch.no_grad():
             xy, _ = sample_image_grid((H, W), device=intr.device)
@@ -98,7 +100,7 @@ class LossSDFRegularization(
             # Sample random depths along the rays
             random_indices = torch.randint(
                 low=0, high=disp_values.shape[1],  # Depth dimension
-                size=(B * V, n_rays, n_samples_per_ray//2),  # Same shape as the number of samples
+                size=(B * V, n_rays, n_far_samples_per_ray),  # Same shape as the number of samples
                 device=disp_values.device
             )
             # Gather random depth values
@@ -120,7 +122,7 @@ class LossSDFRegularization(
         disp_samples, disp_probs = sample_pdf(
             in_bins=disp_values,
             in_weights=sampled_depth_probs,
-            n_samples=n_samples_per_ray//2,
+            n_samples=n_near_samples_per_ray,
         )
         disp_samples = disp_samples.permute(0, 2, 1)  # Shape: (BV, R, S)
 

@@ -1,13 +1,28 @@
-
 import torch
 from jaxtyping import Float
 from torch import Tensor
 from torch import nn
 import torch.nn.functional as F
 from einops import rearrange
-from spconv.pytorch import SparseConvTensor, SparseSequential, SubMConv3d, ToDense, SparseConvTranspose3d
+import numpy as np
+from dataclasses import dataclass
+from spconv.pytorch import SparseConvTensor, SparseSequential, SubMConv3d, ToDense
 
-from .embedding import Embedding
+from .sdf_network import LatentSDFLayer
+
+
+@dataclass
+class FeatureVolumeCfg:
+    vol_dims: list[int]
+    vol_origin: list[float]
+    voxel_size: float
+    num_minimum_visible_views: int
+    pos_enc_num_freqs: int
+    transformation_scale: float
+    sparse_regnet_d_out: int
+    sdf_network_d_hidden: int
+    sdf_network_n_layers: int
+    sdf_activation: str
 
 
 def generate_grid(n_vox, interval):
@@ -29,50 +44,40 @@ def generate_grid(n_vox, interval):
 
 
 class FeatureVolume(nn.Module):
-    def __init__(
-        self, 
-        vol_dims: tuple[int, int, int], 
-        vol_origin: tuple[float, float, float],
-        voxel_size: float
-    ):
+    def __init__(self, cfg: FeatureVolumeCfg):
         super().__init__()
 
-        self.register_buffer(
-            "vol_dims",
-            torch.tensor(vol_dims, dtype=torch.int32)
-        )
-        self.voxel_size = voxel_size
-        self.register_buffer(
-            "vol_origin",
-            torch.tensor(vol_origin, dtype=torch.float32)
-        )
+        self.voxel_size = cfg.voxel_size
 
-        self.minimum_visible_views = 1
+        self.register_buffer("vol_dims", torch.tensor(cfg.vol_dims, dtype=torch.int32))
+        self.register_buffer("vol_origin", torch.tensor(cfg.vol_origin, dtype=torch.float32))
 
-        pos_enc_num_freqs = 6
-        self.pos_encoder = Embedding(
-            in_channels=3,
-            N_freqs=pos_enc_num_freqs,
+        self.minimum_visible_views = cfg.num_minimum_visible_views
+
+        self.transformation_scale = nn.Parameter(
+            torch.tensor(cfg.transformation_scale), requires_grad=True
         )
-        self.transformation_scale = nn.Parameter(torch.tensor(100.0), requires_grad=True)
 
         self.sparse_costreg_net = SparseSequential(
             SubMConv3d(128, 64, 3),
             nn.ReLU(),
             SubMConv3d(64, 32, 3, indice_key="subm0"),
             nn.ReLU(),
-            SubMConv3d(32, 32, 3, indice_key="subm0"),
+            SubMConv3d(32, cfg.sparse_regnet_d_out, 3, indice_key="subm0"),
             nn.ReLU(),
             ToDense()
         )
 
-        sdf_input_dim = 32 + (3 * (2 * pos_enc_num_freqs + 1))
-        self.sdf_network = nn.Sequential(
-            nn.Linear(sdf_input_dim, sdf_input_dim//2),
-            nn.ReLU(),
-            nn.Linear(sdf_input_dim//2, sdf_input_dim//4),
-            nn.ReLU(),
-            nn.Linear(sdf_input_dim//4, 1),
+        self.sdf_network = LatentSDFLayer(
+            d_in=3,
+            d_out=cfg.sdf_network_d_hidden+1,
+            d_hidden=cfg.sdf_network_d_hidden,
+            n_layers=cfg.sdf_network_n_layers,
+            multires=cfg.pos_enc_num_freqs,
+            geometric_init=True,
+            weight_norm=True,
+            activation=cfg.sdf_activation,
+            d_conditional_feature=cfg.sparse_regnet_d_out
         )
 
         self.feature_volume: None | Tensor = None
@@ -228,7 +233,7 @@ class FeatureVolume(nn.Module):
     def get_sdf_from_feature_volume(
         self, 
         positions: Float[Tensor, "b 1 1 n_pts 3"]
-    ) -> Float[Tensor, "b n_pts 1"]:
+    ) -> tuple[Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts c"]]:
         
         assert self.feature_volume is not None, "Feature volume is not constructed yet!"
 
@@ -244,35 +249,26 @@ class FeatureVolume(nn.Module):
             "b c x y n_pts -> b (n_pts x y) c"
         )
 
-        B, N_PTS, _ = sampled_features.shape
-
-        embedded_positions = rearrange(
-            self.pos_encoder(clamped_positions),
-            "b 1 1 n_pts xyz -> b n_pts xyz"
-        )
+        B, N_PTS, C = sampled_features.shape
         
         sdf_values = self.sdf_network(
-            torch.cat(
-                [
-                    sampled_features.reshape(-1, sampled_features.shape[-1]),
-                    embedded_positions.reshape(-1, embedded_positions.shape[-1])
-                ], 
-                dim=-1
-            )
+            clamped_positions.reshape(-1, 3),
+            sampled_features.reshape(-1, C),                        
         )
-        sdf_values = sdf_values.view(B, N_PTS, 1)
-        return sdf_values
+
+        sdf_values = sdf_values[..., :1].view(B, N_PTS, 1)
+        features = sdf_values[..., 1:].view(B, N_PTS, -1)
+        return sdf_values, features
 
     def get_opacities_from_feature_volume(
         self, 
         positions: Float[Tensor, "b 1 1 n_pts 3"]
-    ) -> Float[Tensor, "b n_pts 1"]:
+    ) -> tuple[Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts c"]]:
+        sdf_values, features = self.get_sdf_from_feature_volume(positions)
         opacities = torch.exp(
-            - self.transformation_scale * (
-                self.get_sdf_from_feature_volume(positions) ** 2
-            )
+            - self.transformation_scale * (sdf_values** 2)
         )
-        return opacities
+        return opacities, sdf_values, features
 
 
 # - checked for correctness

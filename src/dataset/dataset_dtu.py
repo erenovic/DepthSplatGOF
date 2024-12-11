@@ -88,16 +88,6 @@ class DatasetDTU(IterableDataset):
         if self.stage == "test":
             # testing on a subset for fast speed
             self.metas = self.metas[::cfg.test_chunk_interval]
-        
-        # if self.stage == "test":
-        #     # testing on DTU_TEST samples (taken view ids from VolRecon, 23, 24, 33)
-        #     updated_metas = []
-        #     light_idx = 3
-        #     for scan_id in self.view_sampler.index.keys():
-        #         updated_metas.append(
-        #             (scan_id, light_idx, -1, []) # -1 and [] are dummy values
-        #         )
-        #     self.metas = updated_metas
 
     def build_remap(self, allview_ids: list[int]):
         self.remap = np.zeros(np.max(allview_ids) + 1).astype('int')
@@ -140,8 +130,7 @@ class DatasetDTU(IterableDataset):
             # Load the images.
             images = self.load_mvs_training_images(scan, light_idx, all_ids)
 
-            depths = None
-            if self.stage != "test": depths = self.load_depths(scan, all_ids) # * self.SCALING_FACTOR
+            depths = self.load_depths(scan, all_ids) # * self.SCALING_FACTOR
 
             # Scale and crop the images into desired shape, modify intrinsics
             images, intrinsics, depths, _ = rescale_and_crop(
@@ -198,12 +187,12 @@ class DatasetDTU(IterableDataset):
                     "index": torch.tensor(context_indices, dtype=torch.int32),
                 },
                 "target": {
-                    "extrinsics": extrinsics,
-                    "intrinsics": intrinsics,
-                    "image": images,
-                    "depth": depths,
-                    "near": near_fars[:, 0],
-                    "far": near_fars[:, 1],
+                    "extrinsics": extrinsics[len(context_indices):],
+                    "intrinsics": intrinsics[len(context_indices):],
+                    "image": images[len(context_indices):],
+                    "depth": depths[len(context_indices):],
+                    "near": near_fars[len(context_indices):, 0],
+                    "far": near_fars[len(context_indices):, 1],
                     "index": torch.tensor(target_indices, dtype=torch.int32),
                 },
                 "scene": scan,

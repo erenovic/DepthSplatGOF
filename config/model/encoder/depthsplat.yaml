@@ -13,6 +13,18 @@ num_surfaces: 1
 
 gaussians_per_pixel: 1
 
+feature_volume:
+  vol_dims: [96, 96, 96]
+  vol_origin: [-1.0, -1.0, -1.0]
+  voxel_size: 0.0210526316
+  num_minimum_visible_views: 1
+  pos_enc_num_freqs: 6
+  transformation_scale: 10.0
+  sparse_regnet_d_out: 32
+  sdf_network_d_hidden: 64
+  sdf_network_n_layers: 4
+  sdf_activation: softplus
+
 gaussian_adapter:
   gaussian_scale_min: 0.5
   gaussian_scale_max: 15.0

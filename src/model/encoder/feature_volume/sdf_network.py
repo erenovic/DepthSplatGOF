@@ -46,7 +46,7 @@ class LatentSDFLayer(nn.Module):
             lin = nn.Linear(in_dim, out_dim)
 
             if geometric_init:  # - from IDR code,
-                if l == self.num_layers - 2:
+                if l == self.num_layers - 2:    # last layer, adds bias to adjust radius
                     nn.init.normal_(lin.weight, mean=np.sqrt(np.pi) / np.sqrt(in_dim), std=0.0001)
                     nn.init.constant_(lin.bias, -bias)
                     # the channels for latent codes are set to 0
@@ -59,11 +59,13 @@ class LatentSDFLayer(nn.Module):
                     nn.init.constant_(lin.weight[:, 3:], 0.0)
                     # * the channels for the xyz coordinate (3 channels) for initialized by normal distribution
                     nn.init.normal_(lin.weight[:, :3], 0.0, np.sqrt(2) / np.sqrt(out_dim))
-                elif multires > 0 and l in self.skip_in:
+                
+                elif multires > 0 and l in self.skip_in:    # never active! self.num_layers=4
                     nn.init.constant_(lin.bias, 0.0)
                     nn.init.normal_(lin.weight, 0.0, np.sqrt(2) / np.sqrt(out_dim))
                     # * the channels for position embeddings (and conditional_feature) are initialized to 0
                     nn.init.constant_(lin.weight[:, -(dims_in[0] - 3 + d_conditional_feature):], 0.0)
+                
                 else:
                     nn.init.constant_(lin.bias, 0.0)
                     nn.init.normal_(lin.weight, 0.0, np.sqrt(2) / np.sqrt(out_dim))
@@ -96,7 +98,7 @@ class LatentSDFLayer(nn.Module):
             lin = getattr(self, "lin" + str(l))
 
             # * due to the conditional bias, different from original neus version
-            if l in self.skip_in:
+            if l in self.skip_in:   # never active! self.num_layers=4
                 x = torch.cat([x, inputs], 1) / np.sqrt(2)
 
             if 0 < l < self.num_layers - 1:

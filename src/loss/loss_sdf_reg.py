@@ -21,6 +21,7 @@ class LossSDFRegularizationCfg:
     warmup_steps: int
     has_weight_schedule: bool
     truncation_threshold: float
+    tau: float
     
     
 @dataclass
@@ -139,7 +140,7 @@ class LossSDFRegularization(
         pseudo_gt_depth = 1. / disp_values.gather(2, pseudo_gt_depth_index)[..., None]
 
         # Just along the ray, paper also does this but feels wrong!
-        pseudo_gt_sdf = depth_samples - pseudo_gt_depth
+        pseudo_gt_sdf = pseudo_gt_depth - depth_samples
 
         # Compute the SDF values at the sampled points
         sampled_sdf_values = sdf_func(
@@ -156,16 +157,27 @@ class LossSDFRegularization(
         near_surface_loss = self.near_surface_loss(
             sampled_sdf_values[near_surface_mask], pseudo_gt_sdf[near_surface_mask]
         )
+        
         # 2. Far surface points:
         far_surface_loss = self.far_surface_loss(sampled_sdf_values[~near_surface_mask])
 
-        return weight * (100 * near_surface_loss + far_surface_loss)
+        pts_random = torch.rand([B, 1024, 3]).float().to(depth_probs.device) * 2 - 1  # normalized to (-1, 1)
+        sdf_random = sdf_func(rearrange(pts_random, "b r xyz -> b () () r xyz"))
+        
+        # 3. Apply sparseness loss from SparseNeuS (all points are estimated as surface otherwise)
+        sparse_loss = torch.mean(torch.exp(-self.cfg.tau * sdf_random.abs()))
+        sparse_loss += torch.mean(
+            torch.exp(-self.cfg.tau * (sampled_sdf_values[~near_surface_mask].abs()))
+        )
+
+        return weight * (10 * near_surface_loss + far_surface_loss + 100 * sparse_loss)
     
     def near_surface_loss(self, sdf_values: Tensor, dist_to_surface: Tensor):
         return torch.mean(torch.abs(sdf_values - (dist_to_surface)))
 
     def far_surface_loss(self, sdf_values: Tensor):
-        return torch.mean(torch.abs(sdf_values - 1.0))
+        # return torch.mean((torch.abs(sdf_values) - 1.0)**2)
+        return 0.0
 
     # def inverse_transform_sampling(
     #     self, 

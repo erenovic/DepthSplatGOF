@@ -173,6 +173,7 @@ class ModelWrapper(LightningModule):
 
         if isinstance(gaussians, dict):
             pred_depths = gaussians["depths"]
+            pred_sdf = gaussians["sdf"]
             pred_depth_probs = gaussians["depth_probs"]
             gaussians = gaussians["gaussians"]
 
@@ -530,6 +531,10 @@ class ModelWrapper(LightningModule):
         self.log("info/gaussian_max_scale_norm", gaussians.scales.norm(dim=-1).max())
         self.log("info/opacity_multiplier", self.encoder.feature_volume.transformation_scale.item())
 
+        self.log(f"info/sdf_min", pred_sdf.min())
+        self.log(f"info/sdf_max", pred_sdf.max())
+        self.log(f"info/sdf_mean", pred_sdf.mean())
+
         # Tell the data loader processes about the current step.
         if self.step_tracker is not None:
             self.step_tracker.set_step(self.global_step)
@@ -823,6 +828,7 @@ class ModelWrapper(LightningModule):
 
         if isinstance(gaussians_softmax, dict):
             pred_depths = gaussians_softmax["depths"]
+            # pred_sdf = gaussians_softmax["sdf"]
             if "depth" in batch["context"]:
                 depth_gt = batch["context"]["depth"]  # [B, V, H, W]
             gaussians_softmax = gaussians_softmax["gaussians"]

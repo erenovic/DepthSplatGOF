@@ -12,7 +12,7 @@ from .gaussians import build_covariance, quaternion_to_matrix, matrix_to_quatern
 
 @dataclass
 class Gaussians:
-    means: Float[Tensor, "*batch 3"]
+    means: Float[Tensor, "*batch 3"] | None
     covariances: Float[Tensor, "*batch 3 3"]
     scales: Float[Tensor, "*batch 3"]
     rotations: Float[Tensor, "*batch 4"]
@@ -58,6 +58,19 @@ class GaussianAdapter(nn.Module):
             "... i j, j -> ... i",
         )
         return xy_multipliers.sum(dim=-1)
+    
+    def get_means(
+        self, 
+        extrinsics: Float[Tensor, "*#batch 4 4"],
+        intrinsics: Float[Tensor, "*#batch 3 3"] | None,
+        coordinates: Float[Tensor, "*#batch 2"],
+        depths: Float[Tensor, "*#batch"],
+    ):
+        # Compute Gaussian means.
+        origins, directions = get_world_rays(coordinates, extrinsics, intrinsics)
+        means = origins + directions * depths[..., None]
+
+        return means
 
     def forward(
         self,

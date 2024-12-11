@@ -4,3 +4,4 @@ sdf_regularization:
   warmup_steps: -1
   has_weight_schedule: false
   truncation_threshold: 0.02
+  tau: 100.0

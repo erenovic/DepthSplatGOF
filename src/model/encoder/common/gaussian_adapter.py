@@ -12,12 +12,12 @@ from .gaussians import build_covariance, quaternion_to_matrix, matrix_to_quatern
 
 @dataclass
 class Gaussians:
-    means: Float[Tensor, "*batch 3"] | None
+    means: Float[Tensor, "*batch 3"]
     covariances: Float[Tensor, "*batch 3 3"]
     scales: Float[Tensor, "*batch 3"]
     rotations: Float[Tensor, "*batch 4"]
     harmonics: Float[Tensor, "*batch 3 _"]
-    opacities: Float[Tensor, " *batch"] | None
+    opacities: Float[Tensor, " *batch"]
 
 
 @dataclass
@@ -76,7 +76,8 @@ class GaussianAdapter(nn.Module):
         self,
         extrinsics: Float[Tensor, "*#batch 4 4"],
         intrinsics: Float[Tensor, "*#batch 3 3"] | None,
-        coordinates: Float[Tensor, "*#batch 2"],
+        means: Float[Tensor, "b v hw 1 1 3"],
+        opacities: Float[Tensor, "b v hw 1 1"],
         depths: Float[Tensor, "*#batch"] | None,
         # opacities: Float[Tensor, "*#batch"],
         raw_gaussians: Float[Tensor, "*#batch _"],
@@ -136,15 +137,11 @@ class GaussianAdapter(nn.Module):
         # Create world-space covariance matrices.
         w_covariances = build_covariance(scales, w_rotations)
 
-        # Compute Gaussian means.
-        origins, directions = get_world_rays(coordinates, extrinsics, intrinsics)
-        means = origins + directions * depths[..., None]
-
         return Gaussians(
             means=means,
             covariances=w_covariances,
             harmonics=rotate_sh(sh, c2w_rotations[..., None, :, :]),
-            opacities=None, # Will be calculated later with SDF network!
+            opacities=opacities,
             scales=scales,
             rotations=w_rotations.broadcast_to((*scales.shape[:-1], 4)),
         )

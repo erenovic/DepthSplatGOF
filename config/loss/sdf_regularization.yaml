@@ -1,5 +1,7 @@
 sdf_regularization:
-  weight: 0.1
+  near_surface_weight: 500.0
+  far_surface_weight: 5.0
+  sparse_weight: 10.0
   apply_after_step: 0
   warmup_steps: -1
   has_weight_schedule: false

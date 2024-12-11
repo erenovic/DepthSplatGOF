@@ -11,7 +11,7 @@
 #SBATCH --mem-per-cpu=5g
 #SBATCH --gres=gpumem:24g        # gpu per node
 ##SBATCH --constraint=rtx_4090
-#SBATCH --time=48:00:00
+#SBATCH --time=24:00:00
 
 #SBATCH --output=./slurm_files/%x-%j.out
 #SBATCH --error=./slurm_files/%x-%j.err
@@ -50,7 +50,7 @@ srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
         data_loader.train.batch_size=3 \
         dataset.name=dtu \
         dataset.test_chunk_interval=10 \
-        dataset.view_sampler.num_context_views=2 \
+        dataset.view_sampler.num_context_views=3 \
         dataset.view_sampler.num_target_views=2 \
         dataset.image_shape=[256,256] \
         trainer.max_steps=300000 \
@@ -60,10 +60,11 @@ srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
         model.encoder.gaussian_regressor_channels=16 \
         model.encoder.feature_upsampler_channels=64 \
         model.encoder.return_depth=true \
+        model.encoder.supervise_intermediate_depth=false \
         checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
         optimizer.disable_depth_predictor_optimization=false \
-        loss=[depth_loss,mse,lpips,depth_normal_consistency] \
+        loss=[depth_loss,mse,lpips,depth_normal_consistency,depth_distortion,sdf_regularization] \
         wandb.project=depthsplat_dtu \
-        wandb.name=depth_reg_gaussians
+        wandb.name=sdf_try_new_no_freeze
         # loss.depth_normal_consistency.apply_after_step=0 \
         

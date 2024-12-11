@@ -1,10 +1,10 @@
 # #!/bin/bash
 
-EXP_DIR=outputs/2024-12-07/02-01-12
-ITER=45000
+EXP_DIR=outputs/2024-12-08/15-12-56
+ITER=110000
 
-# bash ./scripts/dtu/srun_extract_gaussians_and_depths.sh -n 3 -i $ITER -m $EXP_DIR -t set0
-# bash ./scripts/dtu/srun_mesh.sh -n 3 -i $ITER -m $EXP_DIR -t set0
+bash ./scripts/dtu/srun_extract_gaussians_and_depths.sh -n 3 -i $ITER -m $EXP_DIR -t set0
+bash ./scripts/dtu/srun_mesh.sh -n 3 -i $ITER -m $EXP_DIR -t set0
 bash ./scripts/dtu/srun_mesh_eval.sh -n 3 -i $ITER -m $EXP_DIR -t set0
 
 # echo "Running on $(hostname)"

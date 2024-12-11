@@ -9,7 +9,7 @@ import torch.nn.functional as F
 from src.dataset.camera_datasets.camera import Camera
 from src.dataset.shims.patch_shim import apply_patch_shim
 from src.dataset.types import BatchedExample, DataShim
-from src.geometry.projection import sample_image_grid
+from src.geometry.projection import sample_image_grid, get_world_rays
 from src.model.types import Gaussians
 from src.model.encoder.common.gaussian_adapter import GaussianAdapter, GaussianAdapterCfg
 from src.model.encoder.encoder import Encoder
@@ -114,8 +114,12 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         self.gaussian_adapter = GaussianAdapter(cfg.gaussian_adapter)
 
         # unet
-        # concat(img, depth, match_prob, features)
-        in_channels = 3 + 1 + 1 + feature_upsampler_channels
+        # concat(img, features, sdf_features, depth, match_prob)
+        in_channels = (
+            3 + feature_upsampler_channels + 
+            (self.cfg.feature_volume.sdf_network_d_hidden - 1) + 
+            1 + 1
+        )
         channels = self.cfg.gaussian_regressor_channels
 
         modules = [
@@ -152,13 +156,17 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         self.gaussian_regressor = nn.Sequential(*modules)
 
         # predict gaussian parameters: scale, q, sh
-        num_gaussian_parameters = self.gaussian_adapter.d_in + 2
+        num_gaussian_parameters = self.gaussian_adapter.d_in + 3
 
         # # predict opacity (try using SDF network for that)
         # num_gaussian_parameters += 1
 
         # concat(img, features, unet_out, match_prob)
-        in_channels = 3 + feature_upsampler_channels + channels + 1
+        in_channels = (
+            3 + feature_upsampler_channels + 
+            (self.cfg.feature_volume.sdf_network_d_hidden - 1) +
+            channels + 1
+        )
 
         if self.cfg.feature_upsampler_channels != 128:
             self.gaussian_head = nn.Sequential(
@@ -276,13 +284,11 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         set_num_views(self.gaussian_regressor, v)
 
         # features [BV, C, H, W]
-        features = self.feature_upsampler(results_dict["features_cnn"],
-                                            results_dict["features_mv"],
-                                            results_dict["features_mono"],
-            # [feat.detach() for feat in results_dict["features_cnn"]],
-            # [feat.detach() for feat in results_dict["features_mv"]],
-            # [feat.detach() for feat in results_dict["features_mono"]],
-                                            )
+        features = self.feature_upsampler(
+            results_dict["features_cnn"],
+            results_dict["features_mv"],
+            results_dict["features_mono"],
+        )
 
         # match prob from softmax
         # [BV, D, H, W] in feature resolution
@@ -293,30 +299,70 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         match_entropy = -torch.sum(match_prob * torch.log(match_prob + 1e-6), dim=1, keepdim=True)
 
-        # full_match_prob = F.interpolate(
-        #     match_prob, size=depth.shape[-2:], mode='nearest')
-        # match_prob = torch.max(full_match_prob, dim=1, keepdim=True)[0]  # [BV, 1, H, W]
-        # match_prob = F.interpolate(
-        #     match_prob, size=depth.shape[-2:], mode='nearest')
+        # Initial position according to depth estimation
+        xy_ray, _ = sample_image_grid((h, w), device)
+        xy_ray = repeat(xy_ray, "h w xy -> b v h w xy", b=b, v=v)
+
+        origin, direction = get_world_rays(
+            coordinates=xy_ray, 
+            extrinsics=repeat(context["extrinsics"], "b v i j -> b v h w i j", h=h, w=w),
+            intrinsics=repeat(context["intrinsics"], "b v i j -> b v h w i j", h=h, w=w)
+        )   # [B, V, H, W, 3], [B, V, H, W, 3]
+
+        initial_position = origin + direction * depth.unsqueeze(-1)
+
+        # Construct 3D feature volume
+        features_and_images = torch.cat(
+            (
+                rearrange(context["image"], "b v c h w -> (b v) c h w"),
+                features,
+            ),
+            dim=1,
+        )
+        # self.feature_volume.construct_3d_volume(
+        #     features2D=features_and_images, 
+        #     cost_volume=results_dict["cost_volume"],
+        #     intrinsics=context["intrinsics"],
+        #     extrinsics=context["extrinsics"],
+        #     img_shape=(h, w),
+        # )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
+        
+        # Estimate opacities and sdf_values from volume
+        opacities, sdf_values, sdf_features = self.feature_volume.get_opacities_from_feature_volume(
+            positions=rearrange(
+                initial_position,
+                "b v h w xyz -> b () () (v h w) xyz"
+            ),
+        )
+        opacities = rearrange(
+            opacities,
+            "b (v r srf spp) c -> b v r srf spp c", v=v, r=h*w, srf=1, spp=1
+        )[..., 0]
+
+        sdf_features = rearrange(
+            sdf_features, "b (v h w) c -> b v h w c", v=v, h=h, w=w
+        ).permute(0, 1, 4, 2, 3)  # [B, V, C, H, W]
 
         # unet input
-        concat = torch.cat((
-            rearrange(context["image"], "b v c h w -> (b v) c h w"),
-            # rearrange(depth.detach(), "b v h w -> (b v) () h w"),
-            rearrange(depth, "b v h w -> (b v) () h w"),
-            # match_prob.detach(),
-            match_prob,
-            features,
-        ), dim=1)
+        concat = torch.cat(
+            (
+                features_and_images,
+                rearrange(sdf_features, "b v c h w -> (b v) c h w"),
+                rearrange(depth, "b v h w -> (b v) () h w"),
+                # match_prob.detach(),
+                match_prob,
+            ), dim=1
+        )
 
         out = self.gaussian_regressor(concat)
 
-        concat = [out,
-                    rearrange(context["image"],
-                            "b v c h w -> (b v) c h w"),
-                    features,
-                    # match_prob.detach(),
-                    match_prob]
+        concat = [
+            out,
+            rearrange(context["image"], "b v c h w -> (b v) c h w"),
+            features,
+            rearrange(sdf_features, "b v c h w -> (b v) c h w"),
+            match_prob
+        ]
 
         out = torch.cat(concat, dim=1)
 
@@ -365,18 +411,18 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         # raw_gaussians = raw_gaussians[..., 1:]
         
         # Convert the features and depths into Gaussians.
-        xy_ray, _ = sample_image_grid((h, w), device)
-        xy_ray = rearrange(xy_ray, "h w xy -> (h w) () xy")
         gaussians = rearrange(
             raw_gaussians,
             "... (srf c) -> ... srf c",
             srf=self.cfg.num_surfaces,
         )
-        offset_xy = gaussians[..., :2].sigmoid()
-        pixel_size = 1 / \
-            torch.tensor((w, h), dtype=torch.float32, device=device)
-        xy_ray = xy_ray + (offset_xy - 0.5) * pixel_size
-
+        offset_xyz = gaussians[..., :3].sigmoid()    # [B, V, H*W, 1, 2]
+        
+        means = (
+            rearrange(context["far"] - context["near"], "b v -> b v () () ()") / 
+            (self.cfg.num_depth_candidates - 1)
+        ) * offset_xyz + rearrange(initial_position, "b v h w xyz -> b v (h w) () xyz")
+        
         sh_input_images = context["image"]
 
         if self.cfg.supervise_intermediate_depth and len(depth_preds) > 1:
@@ -394,35 +440,15 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         gaussians = self.gaussian_adapter.forward(
             extrinsics=rearrange(context_extrinsics, "b v i j -> b v () () () i j"),
             intrinsics=rearrange(context_intrinsics, "b v i j -> b v () () () i j"),
-            coordinates=rearrange(xy_ray, "b v r srf xy -> b v r srf () xy"),
+            means=rearrange(means, "b v hw srf xyz -> b v hw srf () xyz"),
+            opacities=opacities,
             # depths.detach(),
             depths=depths,
             # opacities,
-            raw_gaussians=rearrange(gaussians[..., 2:], "b v r srf c -> b v r srf () c"),
+            raw_gaussians=rearrange(gaussians[..., 3:], "b v r srf c -> b v r srf () c"),
             image_shape=(h, w),
             input_images=input_images
         )
-
-        self.feature_volume.construct_3d_volume(
-            features2D=features, 
-            cost_volume=results_dict["cost_volume"],
-            intrinsics=context["intrinsics"],
-            extrinsics=context["extrinsics"],
-            img_shape=(h, w),
-        )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
-
-        opacities, sdf_values, _ = self.feature_volume.get_opacities_from_feature_volume(
-            positions=rearrange(
-                gaussians.means,
-                "b v r srf spp xyz -> b () () (v r srf spp) xyz"
-            ),
-        )
-        _, V, R, SRF, SPP, _ = gaussians.means.shape
-        opacities = rearrange(
-            opacities,
-            "b (v r srf spp) c -> b v r srf spp c", v=V, r=R, srf=SRF, spp=SPP
-        )[..., 0]
-        gaussians.opacities = opacities
 
         # Dump visualizations if needed.
         if visualization_dump is not None:

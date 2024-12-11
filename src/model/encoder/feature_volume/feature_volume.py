@@ -59,12 +59,15 @@ class FeatureVolume(nn.Module):
         )
 
         self.sparse_costreg_net = SparseSequential(
-            SubMConv3d(128, 64, 3),
+            SubMConv3d(128+3*2, 128, 3),
+            nn.ReLU(),
+            SubMConv3d(128, 64, 3, indice_key="subm0"),
+            nn.ReLU(),
+            SubMConv3d(64, 64, 3, indice_key="subm0"),
             nn.ReLU(),
             SubMConv3d(64, 32, 3, indice_key="subm0"),
             nn.ReLU(),
             SubMConv3d(32, cfg.sparse_regnet_d_out, 3, indice_key="subm0"),
-            nn.ReLU(),
             ToDense()
         )
 
@@ -81,6 +84,12 @@ class FeatureVolume(nn.Module):
         )
 
         self.feature_volume: None | Tensor = None
+        self.feature_volume = nn.Parameter(
+            torch.randn(
+                (1, cfg.sparse_regnet_d_out, *cfg.vol_dims), 
+                requires_grad=True
+            ) / np.sqrt(cfg.sparse_regnet_d_out)
+        )
 
     def construct_3d_volume(
         self,
@@ -244,6 +253,8 @@ class FeatureVolume(nn.Module):
 
         sampled_features = grid_sample_3d(self.feature_volume, clamped_positions)
 
+        print(sampled_features.shape, sampled_features.min(), sampled_features.max())
+
         sampled_features = rearrange(
             sampled_features,
             "b c x y n_pts -> b (n_pts x y) c"
@@ -251,13 +262,13 @@ class FeatureVolume(nn.Module):
 
         B, N_PTS, C = sampled_features.shape
         
-        sdf_values = self.sdf_network(
+        sdf_result = self.sdf_network(
             clamped_positions.reshape(-1, 3),
             sampled_features.reshape(-1, C),                        
         )
 
-        sdf_values = sdf_values[..., :1].view(B, N_PTS, 1)
-        features = sdf_values[..., 1:].view(B, N_PTS, -1)
+        sdf_values = sdf_result[..., :1].view(B, N_PTS, 1)
+        features = sdf_result[..., 1:].view(B, N_PTS, -1)
         return sdf_values, features
 
     def get_opacities_from_feature_volume(

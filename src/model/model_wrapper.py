@@ -1,6 +1,8 @@
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Optional, Protocol, runtime_checkable
+import mcubes
+from trimesh import Trimesh
 
 import moviepy.editor as mpy
 import torch
@@ -54,6 +56,7 @@ from src.loss.loss_depth import LossDepth, LossDepthCfgWrapper, LossDepthCfg
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
+from src.surfacing.extract_mesh_sdf import extract_fields
 
 
 @dataclass
@@ -305,7 +308,7 @@ class ModelWrapper(LightningModule):
                 loss: Tensor = loss_fn.forward(
                     output,
                     pred_depth_probs,
-                    sdf_func=self.encoder.feature_volume.get_sdf_from_feature_volume,
+                    feature_volume=self.encoder.feature_volume,
                     batch=batch,
                     gaussians=gaussians,
                     global_step=self.global_step,
@@ -530,10 +533,13 @@ class ModelWrapper(LightningModule):
         self.log("info/gaussian_min_scale_norm", gaussians.scales.norm(dim=-1).min())
         self.log("info/gaussian_max_scale_norm", gaussians.scales.norm(dim=-1).max())
         self.log("info/opacity_multiplier", self.encoder.feature_volume.transformation_scale.item())
-
-        self.log(f"info/sdf_min", pred_sdf.min())
-        self.log(f"info/sdf_max", pred_sdf.max())
-        self.log(f"info/sdf_mean", pred_sdf.mean())
+        
+        self.log("info/opacity_mean", gaussians.opacities.mean())
+        self.log("info/opacity_min", gaussians.opacities.min())
+        self.log("info/opacity_max", gaussians.opacities.max())
+        self.log("info/sdf_min", pred_sdf.min())
+        self.log("info/sdf_max", pred_sdf.max())
+        self.log("info/sdf_mean", pred_sdf.mean())
 
         # Tell the data loader processes about the current step.
         if self.step_tracker is not None:
@@ -545,24 +551,26 @@ class ModelWrapper(LightningModule):
         return total_loss
    
     # def on_after_backward(self) -> None:
-    #     valid_gradients = True
-    #     invalid_grads = []
-    #     for name, param in self.named_parameters():
-    #         if param.grad is not None:
-    #             valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
-    #             if not valid_gradients:
-    #                 print(name)
+    #     print([name for name, param in self.encoder.feature_volume.named_parameters()])
+    #     breakpoint()
+        # valid_gradients = True
+        # invalid_grads = []
+        # for name, param in self.named_parameters():
+        #     if param.grad is not None:
+        #         valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
+        #         if not valid_gradients:
+        #             print(name)
 
-    #     if not valid_gradients:
-    #         print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
-    #         # Access logger and print all separate losses)
-    #         print(self._trainer._results["training_step.loss/mse"])
-    #         print(self._trainer._results["training_step.loss/lpips"])
-    #         # print(self._trainer._results["training_step.loss/depth_distortion"])
-    #         print(self._trainer._results["training_step.loss/depth_normal_consistency"])
-    #         # print(self._trainer._results["training_step.loss/smoothness"])
+        # if not valid_gradients:
+        #     print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
+        #     # Access logger and print all separate losses)
+        #     print(self._trainer._results["training_step.loss/mse"])
+        #     print(self._trainer._results["training_step.loss/lpips"])
+        #     # print(self._trainer._results["training_step.loss/depth_distortion"])
+        #     print(self._trainer._results["training_step.loss/depth_normal_consistency"])
+        #     # print(self._trainer._results["training_step.loss/smoothness"])
 
-    #         self.zero_grad()
+        #     self.zero_grad()
 
     def test_step(self, batch, batch_idx):
         batch: BatchedExample = self.data_shim(batch)
@@ -1106,6 +1114,73 @@ class ModelWrapper(LightningModule):
 
                 # run full test sets eval on rank=0 device
                 self.run_full_test_sets_eval()
+
+                self.extract_mesh_from_sdf()
+
+    @rank_zero_only
+    def extract_mesh_from_sdf(self) -> None:
+        start_t = time.time()
+
+        pred_depths = None
+        depth_gt = None
+
+        full_testsets = self.trainer.datamodule.test_dataloader(
+            dataset_cfg=self.eval_data_cfg
+        )
+
+        self.benchmarker.clear_history()
+        time_skip_first_n_steps = min(
+            self.train_cfg.eval_time_skip_steps, len(full_testsets)
+        )
+        time_skip_steps_dict = {"encoder": 0, "decoder": 0}
+
+        for batch_idx, batch in tqdm(enumerate(full_testsets), total=1):
+            if batch_idx >= self.train_cfg.eval_data_length:
+                break
+
+            batch = self.data_shim(batch)
+            batch = self.transfer_batch_to_device(batch, "cuda", dataloader_idx=0)
+
+            # Render Gaussians.
+            b, v, _, h, w = batch["target"]["image"].shape
+            assert b == 1
+            if batch_idx < time_skip_first_n_steps:
+                time_skip_steps_dict["encoder"] += 1
+                time_skip_steps_dict["decoder"] += v
+
+            with self.benchmarker.time("encoder"):
+                gaussians = self.encoder(
+                    batch["context"],
+                    self.global_step,
+                    deterministic=False,
+                )["gaussians"]
+
+            bound_min = torch.tensor([-1, -1, -1], dtype=torch.float32)
+            bound_max = torch.tensor([1, 1, 1], dtype=torch.float32)
+            resolution = 180
+            threshold = 0.0
+
+            # Extracts the SDF field
+            u = extract_fields(
+                self.encoder, 
+                bound_min, bound_max, 
+                resolution,
+                device=batch["target"]["image"].device
+            )
+            vertices, triangles = mcubes.marching_cubes(u, threshold)
+        
+            b_max_np = bound_max.detach().cpu().numpy()
+            b_min_np = bound_min.detach().cpu().numpy()
+
+            vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
+            scale_matrix = batch["scale_matrix"][0].detach().cpu().numpy()
+            vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+
+            mesh = Trimesh(vertices, triangles)
+            save_path = Path(self.logger.save_dir) / "meshes" / f"iter_{self.global_step}.ply"
+            os.makedirs(save_path.parent, exist_ok=True)
+            mesh.export(save_path)
+
 
     @rank_zero_only
     def run_full_test_sets_eval(self) -> None:

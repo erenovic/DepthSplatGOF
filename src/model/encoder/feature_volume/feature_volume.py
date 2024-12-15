@@ -84,12 +84,12 @@ class FeatureVolume(nn.Module):
         )
 
         self.feature_volume: None | Tensor = None
-        self.feature_volume = nn.Parameter(
-            torch.randn(
-                (1, cfg.sparse_regnet_d_out, *cfg.vol_dims), 
-                requires_grad=True
-            ) / np.sqrt(cfg.sparse_regnet_d_out)
-        )
+        # self.feature_volume = nn.Parameter(
+        #     torch.randn(
+        #         (1, cfg.sparse_regnet_d_out, *cfg.vol_dims), 
+        #         requires_grad=True
+        #     ) / np.sqrt(cfg.sparse_regnet_d_out)
+        # )
 
     def construct_3d_volume(
         self,
@@ -242,7 +242,7 @@ class FeatureVolume(nn.Module):
     def get_sdf_from_feature_volume(
         self, 
         positions: Float[Tensor, "b 1 1 n_pts 3"]
-    ) -> tuple[Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts c"]]:
+    ) -> tuple[Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts c"], Float[Tensor, "b n_pts cv"]]:
         
         assert self.feature_volume is not None, "Feature volume is not constructed yet!"
 
@@ -250,36 +250,58 @@ class FeatureVolume(nn.Module):
         N_PTS = positions.shape[-2]
 
         clamped_positions = positions.clamp(-1, 1)
+        clamped_positions_ = clamped_positions.clone()
+        clamped_positions = torch.flip(clamped_positions, dims=[-1])
 
-        sampled_features = grid_sample_3d(self.feature_volume, clamped_positions)
+        volume_features = grid_sample_3d(self.feature_volume, clamped_positions)
 
-        print(sampled_features.shape, sampled_features.min(), sampled_features.max())
+        print(volume_features.shape, volume_features.min(), volume_features.max())
 
-        sampled_features = rearrange(
-            sampled_features,
+        volume_features = rearrange(
+            volume_features,
             "b c x y n_pts -> b (n_pts x y) c"
         )
 
-        B, N_PTS, C = sampled_features.shape
+        B, N_PTS, C = volume_features.shape
         
         sdf_result = self.sdf_network(
-            clamped_positions.reshape(-1, 3),
-            sampled_features.reshape(-1, C),                        
+            clamped_positions_.reshape(-1, 3),
+            volume_features.reshape(-1, C),                        
         )
 
         sdf_values = sdf_result[..., :1].view(B, N_PTS, 1)
-        features = sdf_result[..., 1:].view(B, N_PTS, -1)
-        return sdf_values, features
+        sdf_features = sdf_result[..., 1:].view(B, N_PTS, -1)
+        return sdf_values, sdf_features, volume_features
 
     def get_opacities_from_feature_volume(
         self, 
         positions: Float[Tensor, "b 1 1 n_pts 3"]
     ) -> tuple[Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts c"]]:
-        sdf_values, features = self.get_sdf_from_feature_volume(positions)
+        sdf_values, features, _ = self.get_sdf_from_feature_volume(positions)
         opacities = torch.exp(
             - self.transformation_scale * (sdf_values** 2)
         )
         return opacities, sdf_values, features
+
+    def get_gradients(
+        self,
+        positions: Float[Tensor, "b 1 1 n_pts 3"],
+        volume_features: Float[Tensor, "b n_pts c"]
+    ) -> Float[Tensor, "b n_pts 3"]:
+        B = self.feature_volume.shape[0]
+        N_PTS = positions.shape[-2]
+
+        clamped_positions = positions.clamp(-1, 1)
+
+        B, N_PTS, C = volume_features.shape
+
+        sdf_gradients = self.sdf_network.gradient(
+            clamped_positions.reshape(-1, 3),
+            volume_features.reshape(-1, C)
+        )
+
+        gradients = sdf_gradients.view(B, N_PTS, 3)
+        return gradients
 
 
 # - checked for correctness

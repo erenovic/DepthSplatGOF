@@ -34,7 +34,7 @@ def extract_fields(
                     pts = pts.reshape(1, 1, 1, -1, 3)
 
                     # ! attention, the query function is different for extract geometry and fields
-                    sdf, _ = encoder.feature_volume.get_sdf_from_feature_volume(pts)
+                    sdf, _, _ = encoder.feature_volume.get_sdf_from_feature_volume(pts)
                     sdf = sdf.reshape(len(xs), len(ys), len(zs)).detach().cpu().numpy()
 
                     U[

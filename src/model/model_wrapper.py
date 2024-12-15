@@ -57,6 +57,7 @@ from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
 from src.surfacing.extract_mesh_sdf import extract_fields
+from src.logging import cyan
 
 
 @dataclass
@@ -1135,7 +1136,8 @@ class ModelWrapper(LightningModule):
         time_skip_steps_dict = {"encoder": 0, "decoder": 0}
 
         for batch_idx, batch in tqdm(enumerate(full_testsets), total=1):
-            if batch_idx >= self.train_cfg.eval_data_length:
+            print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
+            if batch_idx >= 1.0:
                 break
 
             batch = self.data_shim(batch)
@@ -1157,7 +1159,7 @@ class ModelWrapper(LightningModule):
 
             bound_min = torch.tensor([-1, -1, -1], dtype=torch.float32)
             bound_max = torch.tensor([1, 1, 1], dtype=torch.float32)
-            resolution = 180
+            resolution = 360
             threshold = 0.0
 
             # Extracts the SDF field

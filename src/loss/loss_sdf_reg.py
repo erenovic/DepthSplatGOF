@@ -124,7 +124,8 @@ class LossSDFRegularization(
             std=0.1
         )   # Shape: (B, V, N, S)
         sampled_points = origins.unsqueeze(-2) + directions.unsqueeze(-2) * depth_samples.unsqueeze(-1)
-            
+        
+        # Surface inside is negative, outside is positive
         pseudo_gt_sdf = sampled_pred_depths.unsqueeze(-1) - depth_samples
 
         # interp_depth_probs = rearrange(
@@ -159,7 +160,7 @@ class LossSDFRegularization(
         # pseudo_gt_sdf = pseudo_gt_depth - depth_samples
 
         # Compute the SDF values at the sampled points
-        sampled_sdf_values, _ = feature_volume.get_sdf_from_feature_volume(
+        sampled_sdf_values, _, sampled_volume_features = feature_volume.get_sdf_from_feature_volume(
             rearrange(sampled_points, "b v r s xyz -> b () () (v r s) xyz")
         )
         sampled_sdf_values = rearrange(
@@ -175,10 +176,11 @@ class LossSDFRegularization(
         )
 
         # 2. Far surface points:
-        far_surface_loss = self.far_surface_loss(sampled_sdf_values[~near_surface_mask])
+        # far_surface_loss = self.far_surface_loss(sampled_sdf_values[~near_surface_mask])
+        far_surface_loss = 0.0
 
         pts_random = torch.rand([B, 1024, 3]).float().to(depth_probs.device) * 2 - 1  # normalized to (-1, 1)
-        sdf_random, _ = feature_volume.get_sdf_from_feature_volume(
+        sdf_random, _, volume_features_random = feature_volume.get_sdf_from_feature_volume(
             rearrange(pts_random, "b r xyz -> b () () r xyz")
         )
         
@@ -188,15 +190,34 @@ class LossSDFRegularization(
             torch.exp(-self.cfg.tau * (sampled_sdf_values[~near_surface_mask].abs()))
         )
 
-        # # 4. Apply eikonal loss
-        # gradients = 
-        # gradients = feature_volume.get_sdf_gradients()
-        # eikonal_loss = (torch.linalg.norm(gradients) - 1.0) ** 2
+        # 4. Apply eikonal loss
+        sampled_gradients = feature_volume.get_gradients(
+            positions=rearrange(sampled_points, "b v r s xyz -> b () () (v r s) xyz"), 
+            volume_features=sampled_volume_features
+        )
+        # random_gradients = feature_volume.get_gradients(
+        #     positions=rearrange(pts_random, "b r xyz -> b () () r xyz"),
+        #     volume_features=volume_features_random
+        # )
+        eikonal_loss_sampled = torch.mean(
+            (torch.linalg.norm(sampled_gradients, ord=2, dim=-1) - 1.0) ** 2
+        )
+        # eikonal_loss_random = torch.mean(
+        #     (torch.linalg.norm(random_gradients, ord=2, dim=-1) - 1.0) ** 2
+        # )
+        eikonal_loss = eikonal_loss_sampled
+
+        print(f"Losses: {(self.cfg.near_surface_weight * near_surface_loss):.3f}, "
+              f"{(self.cfg.far_surface_weight * far_surface_loss):.3f}, "
+              f"{(self.cfg.sparse_weight * sparse_loss):.3f}, "
+              f"{(0.1 * eikonal_loss):.3f}"
+              )
 
         return (
             self.cfg.near_surface_weight * near_surface_loss +
             self.cfg.far_surface_weight * far_surface_loss +
-            self.cfg.sparse_weight * sparse_loss
+            self.cfg.sparse_weight * sparse_loss +
+            0.1 * eikonal_loss
         )
     
     def near_surface_loss(self, sdf_values: Tensor, dist_to_surface: Tensor):

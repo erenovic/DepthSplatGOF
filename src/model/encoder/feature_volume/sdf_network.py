@@ -1,6 +1,8 @@
 import torch
 from torch import nn
 import numpy as np
+from torch import Tensor
+from jaxtyping import Float
 
 from .embedding import Embedding
 
@@ -83,7 +85,11 @@ class LatentSDFLayer(nn.Module):
             assert activation == 'relu'
             self.activation = nn.ReLU()
 
-    def forward(self, inputs, latent):
+    def forward(
+        self, 
+        inputs: Float[Tensor, "n_pts 3"], 
+        latent: Float[Tensor, "n_pts d_conditional_feature"]
+    ):
         inputs = inputs
         if self.embed_fn_fine is not None:
             inputs = self.embed_fn_fine(inputs)
@@ -110,3 +116,29 @@ class LatentSDFLayer(nn.Module):
                 x = self.activation(x)
 
         return x
+    
+    def gradient(
+        self, 
+        x: Float[Tensor, "n_pts 3"],
+        conditional_volume: Float[Tensor, "n_pts d_conditional_feature"]
+    ):
+        """
+        return the gradient of specific lod
+        :param x:
+        :return:
+        """
+        x.requires_grad_(True)
+        output = self.forward(x, conditional_volume)
+        y = output[..., :1]
+
+        d_output = torch.ones_like(y, requires_grad=False, device=y.device)
+        # ! Distributed Data Parallel doesn’t work with torch.autograd.grad()
+        # ! (i.e. it will only work if gradients are to be accumulated in .grad attributes of parameters).
+        gradients = torch.autograd.grad(
+            outputs=y,
+            inputs=x,
+            grad_outputs=d_output,
+            create_graph=True,
+            retain_graph=True,
+            only_inputs=True)[0]
+        return gradients.unsqueeze(1)

@@ -319,13 +319,13 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             ),
             dim=1,
         )
-        # self.feature_volume.construct_3d_volume(
-        #     features2D=features_and_images, 
-        #     cost_volume=results_dict["cost_volume"],
-        #     intrinsics=context["intrinsics"],
-        #     extrinsics=context["extrinsics"],
-        #     img_shape=(h, w),
-        # )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
+        self.feature_volume.construct_3d_volume(
+            features2D=features_and_images, 
+            cost_volume=results_dict["cost_volume"],
+            intrinsics=context["intrinsics"],
+            extrinsics=context["extrinsics"],
+            img_shape=(h, w),
+        )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
         
         # Estimate opacities and sdf_values from volume
         opacities, sdf_values, sdf_features = self.feature_volume.get_opacities_from_feature_volume(

@@ -533,14 +533,21 @@ class ModelWrapper(LightningModule):
 
         self.log("info/gaussian_min_scale_norm", gaussians.scales.norm(dim=-1).min())
         self.log("info/gaussian_max_scale_norm", gaussians.scales.norm(dim=-1).max())
-        self.log("info/opacity_multiplier", self.encoder.feature_volume.transformation_scale.item())
+
+        if getattr(self.encoder, "feature_volume", None):
+            self.log(
+                "info/opacity_multiplier", 
+                self.encoder.feature_volume.transformation_scale.item()
+            )
         
         self.log("info/opacity_mean", gaussians.opacities.mean())
         self.log("info/opacity_min", gaussians.opacities.min())
         self.log("info/opacity_max", gaussians.opacities.max())
-        self.log("info/sdf_min", pred_sdf.min())
-        self.log("info/sdf_max", pred_sdf.max())
-        self.log("info/sdf_mean", pred_sdf.mean())
+
+        if "sdf_regularization" in self.losses:
+            self.log("info/sdf_min", pred_sdf.min())
+            self.log("info/sdf_max", pred_sdf.max())
+            self.log("info/sdf_mean", pred_sdf.mean())
 
         # Tell the data loader processes about the current step.
         if self.step_tracker is not None:
@@ -548,9 +555,9 @@ class ModelWrapper(LightningModule):
 
         # if self.global_step == 5 and self.global_rank == 0:
         #     os.system("nvidia-smi")
-
+        self.total_loss = total_loss
         return total_loss
-   
+
     # def on_after_backward(self) -> None:
     #     print([name for name, param in self.encoder.feature_volume.named_parameters()])
     #     breakpoint()
@@ -1136,9 +1143,9 @@ class ModelWrapper(LightningModule):
         time_skip_steps_dict = {"encoder": 0, "decoder": 0}
 
         for batch_idx, batch in tqdm(enumerate(full_testsets), total=1):
-            print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
-            if batch_idx >= 1.0:
+            if batch_idx >= 3.0:
                 break
+            print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
 
             batch = self.data_shim(batch)
             batch = self.transfer_batch_to_device(batch, "cuda", dataloader_idx=0)
@@ -1155,7 +1162,24 @@ class ModelWrapper(LightningModule):
                     batch["context"],
                     self.global_step,
                     deterministic=False,
-                )["gaussians"]
+                )
+                volume_mask = gaussians["volume_mask"]
+                frustum_mask = torch.sum(
+                    volume_mask, dim=-1
+                ) > self.encoder.feature_volume.minimum_visible_views
+                up_coords = gaussians["up_coords"]
+                gaussians = gaussians["gaussians"]
+
+                batch_ind = torch.nonzero(up_coords[:, 0] == 0).squeeze(1)
+                coords = up_coords[batch_ind][:, 1:]
+                frustum_mask = frustum_mask[batch_ind]
+
+            plotly_dir = Path(self.logger.save_dir) / "plotly"
+            os.makedirs(plotly_dir, exist_ok=True)
+            plot_visibility_volume(
+                coords, frustum_mask, 
+                path=plotly_dir / f"vis_volume_iter_{self.global_step}.html"
+            )
 
             bound_min = torch.tensor([-1, -1, -1], dtype=torch.float32)
             bound_max = torch.tensor([1, 1, 1], dtype=torch.float32)
@@ -1170,19 +1194,29 @@ class ModelWrapper(LightningModule):
                 device=batch["target"]["image"].device
             )
             vertices, triangles = mcubes.marching_cubes(u, threshold)
-        
-            b_max_np = bound_max.detach().cpu().numpy()
-            b_min_np = bound_min.detach().cpu().numpy()
 
-            vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
-            scale_matrix = batch["scale_matrix"][0].detach().cpu().numpy()
-            vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+            plot_sdf_volume(u, path=plotly_dir / f"sdf_volume_iter_{self.global_step}.html")
+        
+            # b_max_np = bound_max.detach().cpu().numpy()
+            # b_min_np = bound_min.detach().cpu().numpy()
+
+            # vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
+            # scale_matrix = batch["scale_matrix"][0].detach().cpu().numpy()
+            # vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
 
             mesh = Trimesh(vertices, triangles)
-            save_path = Path(self.logger.save_dir) / "meshes" / f"iter_{self.global_step}.ply"
+            save_path = Path(self.logger.save_dir) / "meshes" / f"{batch['scene'][0]}_{self.global_step}.ply"
             os.makedirs(save_path.parent, exist_ok=True)
             mesh.export(save_path)
 
+            imgs = hcat(add_label(vcat(*batch["context"]["image"][0]), "Context"))
+
+            self.logger.log_image(
+                "mesh_ctxt_images",
+                [prep_image(add_border(imgs))],
+                step=self.global_step,
+                caption=batch["scene"]
+            )
 
     @rank_zero_only
     def run_full_test_sets_eval(self) -> None:
@@ -1495,10 +1529,18 @@ class ModelWrapper(LightningModule):
     def configure_optimizers(self):
         if self.optimizer_cfg.disable_depth_predictor_optimization:
             params = []
+            feature_volume_params = []
+            transformation_scale_params = []
+            feat_vol_lr = 0.002
+            trans_scale_lr = 0.005
 
             for name, param in self.named_parameters():
                 if "depth_predictor" not in name:
                     params.append(param)
+                elif "feature_volume.transformation_scale" in name:
+                    transformation_scale_params.append(param)
+                elif "feature_volume" in name:
+                    feature_volume_params.append(param)
                 else:
                     if ("regressor" in name) or ("upsampler" in name):
                         # params.append(param)

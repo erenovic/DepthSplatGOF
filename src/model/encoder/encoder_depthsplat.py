@@ -158,8 +158,8 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         # predict gaussian parameters: scale, q, sh
         num_gaussian_parameters = self.gaussian_adapter.d_in + 3
 
-        # # predict opacity (try using SDF network for that)
-        # num_gaussian_parameters += 1
+        # predict opacity (try using SDF network for that)
+        num_gaussian_parameters += 1
 
         # concat(img, features, unet_out, match_prob)
         in_channels = (
@@ -319,7 +319,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             ),
             dim=1,
         )
-        self.feature_volume.construct_3d_volume(
+        volume_mask, up_coords = self.feature_volume.construct_3d_volume(
             features2D=features_and_images, 
             cost_volume=results_dict["cost_volume"],
             intrinsics=context["intrinsics"],
@@ -328,14 +328,14 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
         
         # Estimate opacities and sdf_values from volume
-        opacities, sdf_values, sdf_features = self.feature_volume.get_opacities_from_feature_volume(
+        opacity_scalings, sdf_values, sdf_features = self.feature_volume.get_opacities_from_feature_volume(
             positions=rearrange(
                 initial_position,
                 "b v h w xyz -> b () () (v h w) xyz"
             ),
         )
-        opacities = rearrange(
-            opacities,
+        opacity_scalings = rearrange(
+            opacity_scalings,
             "b (v r srf spp) c -> b v r srf spp c", v=v, r=h*w, srf=1, spp=1
         )[..., 0]
 
@@ -407,9 +407,9 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             b *= num_depths
 
         # [B, V, H*W, 1, 1]
-        # opacities = raw_gaussians[..., :1].sigmoid().unsqueeze(-1)
-        # raw_gaussians = raw_gaussians[..., 1:]
-        
+        opacities = raw_gaussians[..., :1].sigmoid().unsqueeze(-1) * opacity_scalings
+        raw_gaussians = raw_gaussians[..., 1:]
+
         # Convert the features and depths into Gaussians.
         gaussians = rearrange(
             raw_gaussians,
@@ -532,7 +532,9 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                 "gaussians": gaussians,
                 "depths": depths,
                 "depth_probs": results_dict['match_probs'][-1],  # [BV, D, H, W]
-                "sdf": sdf_values
+                "sdf": sdf_values,
+                "volume_mask": volume_mask,
+                "up_coords": up_coords
             }
 
         return gaussians

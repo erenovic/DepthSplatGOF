@@ -14,17 +14,22 @@ from .loss import Loss
 from src.geometry.projection import get_world_rays, sample_image_grid
 from src.model.encoder.feature_volume.feature_volume import FeatureVolume
 
+from torchviz import make_dot
+
 
 @dataclass
 class LossSDFRegularizationCfg:
     near_surface_weight: float
     far_surface_weight: float
     sparse_weight: float
+    eikonal_weight: float
     apply_after_step: int
     warmup_steps: int
     has_weight_schedule: bool
     truncation_threshold: float
     tau: float
+    n_rays: int
+    n_samples_per_ray: int
     
     
 @dataclass
@@ -49,7 +54,7 @@ class LossSDFRegularization(
     def forward(
         self,
         prediction: DecoderOutput,
-        depth_probs: Float[Tensor, "BV D H W"],
+        predicted_depths: Float[Tensor, "B V H W"],
         feature_volume: FeatureVolume,
         batch: BatchedExample,
         gaussians: Gaussians,
@@ -59,7 +64,7 @@ class LossSDFRegularization(
         
         # Before the specified step, don't apply the loss.
         if global_step < self.cfg.apply_after_step:
-            return torch.tensor(0, dtype=torch.float32, device=depth_probs.device)
+            return torch.tensor(0, dtype=torch.float32, device=predicted_depths.device)
         
         # if self.cfg.has_weight_schedule:
         #     weight = self.loss_weight(global_step)
@@ -70,10 +75,10 @@ class LossSDFRegularization(
         B, V, _, H, W = batch["context"]["image"].shape
         extr = batch["context"]["extrinsics"]
         intr = batch["context"]["intrinsics"]
-        n_rays = 1000
-        n_near_samples_per_ray = 11
-        n_far_samples_per_ray = 64
-        n_samples_per_ray = n_near_samples_per_ray + n_far_samples_per_ray
+        n_rays = self.cfg.n_rays
+        n_samples_per_ray = self.cfg.n_samples_per_ray
+        n_importance_samples_per_ray = 3 * n_samples_per_ray // 4
+        n_uniform_samples_per_ray = n_samples_per_ray - n_importance_samples_per_ray
 
         with torch.no_grad():
             xy, _ = sample_image_grid((H, W), device=intr.device)
@@ -82,82 +87,59 @@ class LossSDFRegularization(
             # Sample indices for each batch and view
             shuffled_indices = torch.randint(0, (H * W), (B, V, n_rays), device=intr.device)
             sampled_coords = flat_xy[shuffled_indices]
-        
+
+            # print("SAMPLED_COORDS", sampled_coords.shape)
+
             origins, directions = get_world_rays(
                 sampled_coords, 
                 intrinsics=repeat(intr, "b v i j -> b v n_rays i j", n_rays=n_rays),
                 extrinsics=repeat(extr, "b v i j -> b v n_rays i j", n_rays=n_rays)
             )   # (B, V, N, 3), (B, V, N, 3)
 
-            # # Sample depth values along the rays according to depth_probs
-            # min_depth = 1. / batch["context"]["far"]    # disparity, naming matches unimatch
-            # max_depth = 1. / batch["context"]["near"]
-
-            # D = depth_probs.shape[1]
-            # disp_values = torch.linspace(0, 1, D, device=depth_probs.device)  # Shape: (D,)
-            # disp_values = disp_values.view(1, 1, D)
-            # disp_values = (
-            #     min_depth.unsqueeze(-1) + 
-            #     disp_values * (max_depth - min_depth).unsqueeze(2)
-            # ).view(-1, D).unsqueeze(-1).repeat(1, 1, n_rays)   # Shape: (BV, D, R) !!! Disparity, not depth!
-
-            # # Sample random depths along the rays
-            # random_indices = torch.randint(
-            #     low=0, high=disp_values.shape[1],  # Depth dimension
-            #     size=(B * V, n_rays, n_far_samples_per_ray),  # Same shape as the number of samples
-            #     device=disp_values.device
-            # )
-            # # Gather random depth values
-            # random_disp_samples = torch.gather(
-            #     disp_values,  # Expand to match dimensions
-            #     dim=1,  # Depth dimension
-            #     index=random_indices  # Indexing along depth
-            # )
+            # print("ORIGINS", origins.shape)
 
         # Sample depth values as a Gaussian distribution around the predicted depth
-        pred_depth = prediction.depth   # Shape: (B, V, H, W)
+        # pred_depth = prediction.depth[:, :V]   # Shape: (B, V, H, W)
+        pred_depth = predicted_depths.detach()
+
+        # print("PRED_DEPTH", pred_depth.shape)
+
         sampled_pred_depths = torch.gather(
             pred_depth.view(B, V, -1), dim=-1, index=shuffled_indices
         )
+
+        # print("SAMPLED_PRED_DEPTHS", sampled_pred_depths.shape)
+
         depth_samples = torch.normal(
-            mean=sampled_pred_depths.unsqueeze(-1).repeat(1, 1, 1, n_samples_per_ray),
-            std=0.1
+            mean=sampled_pred_depths.unsqueeze(-1).repeat(1, 1, 1, n_importance_samples_per_ray),
+            std=0.05
         )   # Shape: (B, V, N, S)
+
+        # Sample points in the range [0, 1] linearly and repeat to match the shape
+        uniform_depth_samples = torch.linspace(
+            0.0, 1.0, n_uniform_samples_per_ray, 
+            device=predicted_depths.device
+        )
+        uniform_depth_samples = uniform_depth_samples.view(1, 1, 1, -1).repeat(B, V, n_rays, 1)
+        # Scale it to near and far depth values
+        near = batch["context"]["near"][..., None, None]
+        far = batch["context"]["far"][..., None, None]
+        uniform_depth_samples = near + uniform_depth_samples * (far - near)
+        perturb = torch.normal(
+            mean=0.0, std=0.1, size=(B, V, n_rays, n_uniform_samples_per_ray), device=predicted_depths.device
+        )
+        uniform_depth_samples = uniform_depth_samples + perturb * (far - near) / n_uniform_samples_per_ray
+
+        depth_samples = torch.cat([depth_samples, uniform_depth_samples], dim=-1)
+
+        # print("DEPTH_SAMPLES", depth_samples.shape)
+
         sampled_points = origins.unsqueeze(-2) + directions.unsqueeze(-2) * depth_samples.unsqueeze(-1)
+
+        # print("SAMPLED_POINTS", sampled_points.shape)
         
         # Surface inside is negative, outside is positive
         pseudo_gt_sdf = sampled_pred_depths.unsqueeze(-1) - depth_samples
-
-        # interp_depth_probs = rearrange(
-        #     F.interpolate(depth_probs, (H, W), mode="bilinear", align_corners=False), 
-        #     "(b v) d h w -> b v d h w", b=B, v=V
-        # )
-        # flat_depth_probs = interp_depth_probs.view(B, V, D, -1)
-        # sampled_depth_probs = torch.gather(
-        #     flat_depth_probs, dim=-1, index=shuffled_indices.unsqueeze(2).expand(-1, -1, D, -1)
-        # ).view(B*V, D, n_rays)
-
-        # disp_samples, disp_probs = sample_pdf(
-        #     in_bins=disp_values,
-        #     in_weights=sampled_depth_probs,
-        #     n_samples=n_near_samples_per_ray,
-        # )
-        # disp_samples = disp_samples.permute(0, 2, 1)  # Shape: (BV, R, S)
-
-        # disp_samples = torch.cat([disp_samples, random_disp_samples], dim=-1)
-        # depth_samples = 1. / disp_samples.view(B, V, n_rays, n_samples_per_ray)
-
-        # depth_probs = disp_probs.permute(0, 2, 1).view(B, V, n_rays, n_samples_per_ray)
-
-        # sampled_points = origins.unsqueeze(-2) + directions.unsqueeze(-2) * depth_samples.unsqueeze(-1)
-
-        # pseudo_gt_depth_index = torch.argmax(sampled_depth_probs.view(B, V, D, n_rays), dim=2)
-
-        # disp_values = disp_values[..., 0].view(B, V, D)
-        # pseudo_gt_depth = 1. / disp_values.gather(2, pseudo_gt_depth_index)[..., None]
-
-        # # Just along the ray, paper also does this but feels wrong!
-        # pseudo_gt_sdf = pseudo_gt_depth - depth_samples
 
         # Compute the SDF values at the sampled points
         sampled_sdf_values, _, sampled_volume_features = feature_volume.get_sdf_from_feature_volume(
@@ -176,18 +158,31 @@ class LossSDFRegularization(
         )
 
         # 2. Far surface points:
-        # far_surface_loss = self.far_surface_loss(sampled_sdf_values[~near_surface_mask])
-        far_surface_loss = 0.0
+        # far_surface_mask = pseudo_gt_sdf > self.cfg.truncation_threshold
+        # far_surface_loss = self.far_surface_loss(sampled_sdf_values[far_surface_mask])
+        far_surface_loss = torch.tensor(0.0, device=predicted_depths.device)
 
-        pts_random = torch.rand([B, 1024, 3]).float().to(depth_probs.device) * 2 - 1  # normalized to (-1, 1)
-        sdf_random, _, volume_features_random = feature_volume.get_sdf_from_feature_volume(
+        pts_random = torch.rand([B, 2048, 3]).float().to(predicted_depths.device) * 2 - 1
+        sdf_random, _, _ = feature_volume.get_sdf_from_feature_volume(
             rearrange(pts_random, "b r xyz -> b () () r xyz")
         )
-        
+
+        print(
+            f"Near surface samples: {near_surface_mask.sum().item()}, "
+            f"Far surface samples: {(~near_surface_mask).sum().item()}"
+        )
+
         # 3. Apply sparseness loss from SparseNeuS (all points are estimated as surface otherwise)
         sparse_loss = torch.mean(torch.exp(-self.cfg.tau * sdf_random.abs()))
         sparse_loss += torch.mean(
             torch.exp(-self.cfg.tau * (sampled_sdf_values[~near_surface_mask].abs()))
+        )
+
+        print(
+            f"Pseudo GT sdf: {pseudo_gt_sdf.mean():.3f}, "
+            f"Near surface loss: {near_surface_loss:.3f}, "
+            f"Far surface loss: {far_surface_loss:.3f}, "
+            f"Random sdf loss: {sparse_loss:.3f}"
         )
 
         # 4. Apply eikonal loss
@@ -210,58 +205,23 @@ class LossSDFRegularization(
         print(f"Losses: {(self.cfg.near_surface_weight * near_surface_loss):.3f}, "
               f"{(self.cfg.far_surface_weight * far_surface_loss):.3f}, "
               f"{(self.cfg.sparse_weight * sparse_loss):.3f}, "
-              f"{(0.1 * eikonal_loss):.3f}"
+              f"{(self.cfg.eikonal_weight * eikonal_loss):.3f}"
               )
 
-        return (
+        total_loss = (
             self.cfg.near_surface_weight * near_surface_loss +
             self.cfg.far_surface_weight * far_surface_loss +
             self.cfg.sparse_weight * sparse_loss +
-            0.1 * eikonal_loss
+            self.cfg.eikonal_weight * eikonal_loss
         )
+
+        return total_loss
     
     def near_surface_loss(self, sdf_values: Tensor, dist_to_surface: Tensor):
         return torch.mean(torch.abs(sdf_values - dist_to_surface))
 
     def far_surface_loss(self, sdf_values: Tensor):
-        return torch.mean((torch.abs(sdf_values) - 2.0).abs())
-
-    # def inverse_transform_sampling(
-    #     self, 
-    #     depth_probs: Float[Tensor, "B V D R"],
-    #     depth_values: Float[Tensor, "B V D"],
-    #     S_PER_RAY: int
-    # ):
-    #     B, V, D, R = depth_probs.shape
-        
-    #     # Compute the cumulative distribution function (CDF) along the depth dimension
-    #     cdf = torch.cumsum(depth_probs, dim=2)  # Shape: (B, V, D, R)
-    #     cdf = cdf / cdf[:, :, -1:, :]  # Normalize to [0, 1]
-
-    #     # Generate random values in [0, 1] for sampling
-    #     uniform_samples = torch.rand(B, V, S_PER_RAY, R, device=depth_probs.device)
-
-    #     # Match random samples to the CDF using inverse transform sampling
-    #     cdf_flat = cdf.permute(0, 1, 3, 2).reshape(-1, D)
-    #     uniform_samples_flat = uniform_samples.permute(0, 1, 3, 2).reshape(-1, S_PER_RAY)
-    #     indices = torch.searchsorted(cdf_flat, uniform_samples_flat, right=True)
-    #     indices = indices.view(B, V, R, S_PER_RAY).permute(0, 1, 3, 2) # Shape: (B, V, S, R)
-
-    #     # Ensure indices are within bounds
-    #     indices = torch.clamp(indices, 1, D - 1)
-
-    #     # Linearly interpolate the depth values
-    #     LB_depth = torch.gather(depth_values.unsqueeze(-1).expand(-1, -1, -1, R), 2, indices - 1)
-    #     UB_depth = torch.gather(depth_values.unsqueeze(-1).expand(-1, -1, -1, R), 2, indices)
-
-    #     spacing = cdf.gather(2, indices) - cdf.gather(2, indices - 1)
-    #     depth_samples = (
-    #         LB_depth * (cdf.gather(2, indices) - uniform_samples) +
-    #         UB_depth * (uniform_samples - cdf.gather(2, indices - 1))
-    #     ) / spacing
-        
-    #     return depth_samples
-    
+        return torch.mean(sdf_values - 2.0).abs()
 
 def sample_pdf(
     in_bins: Float[Tensor, "b d r"], 

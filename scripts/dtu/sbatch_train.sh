@@ -47,13 +47,15 @@ nvcc --version
 
 srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
     python -m src.main +experiment=dtu \
-        data_loader.train.batch_size=3 \
+        data_loader.train.batch_size=1 \
         dataset.name=dtu \
-        dataset.test_chunk_interval=10 \
+        dataset.test_chunk_interval=80 \
         dataset.view_sampler.num_context_views=3 \
-        dataset.view_sampler.num_target_views=2 \
+        dataset.view_sampler.num_target_views=1 \
         dataset.image_shape=[256,256] \
         trainer.max_steps=300000 \
+        trainer.val_check_interval=500 \
+        train.eval_model_every_n_val=2 \
         train.no_log_projections=true \
         model.encoder.upsample_factor=8 \
         model.encoder.lowest_feature_resolution=8 \
@@ -63,8 +65,10 @@ srun --gpus=2 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=2 \
         model.encoder.supervise_intermediate_depth=false \
         checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
         optimizer.disable_depth_predictor_optimization=false \
-        loss=[depth_loss,mse,lpips,depth_normal_consistency,depth_distortion,sdf_regularization] \
-        wandb.project=depthsplat_dtu \
-        wandb.name=sdf_try_new_no_freeze
+        loss=[depth_loss,mse,lpips,sdf_regularization,depth_normal_consistency,depth_distortion] \
+        loss.depth_normal_consistency.apply_after_step=10000 \
+        loss.depth_distortion.apply_after_step=10000 \
+        wandb.project=depthsplat_dtu_scan4 \
+        wandb.name=w_aux_losses_change_sign
         # loss.depth_normal_consistency.apply_after_step=0 \
         

@@ -68,6 +68,8 @@ class DatasetDTU(IterableDataset):
         self.stage = stage
         self.view_sampler = view_sampler
 
+        self.num_context_views = cfg.view_sampler.num_context_views
+
         if cfg.near != -1:
             self.near = cfg.near
         if cfg.far != -1:
@@ -388,7 +390,7 @@ class DatasetDTU(IterableDataset):
         # All this part is for the view sampler ################
         if self.stage not in ("test"):
             shuffled_src_views = self.shuffle(src_views)
-            context_indices = shuffled_src_views[:self.view_sampler.num_context_views]
+            context_indices = shuffled_src_views[:self.num_context_views]
             target_indices = [ref_view]
 
             tgt_view_candidates = sample_views(self.all_extrinsics, context_indices)
@@ -407,7 +409,7 @@ class DatasetDTU(IterableDataset):
             if len(target_indices) < self.view_sampler.num_target_views:
                 missing = self.view_sampler.num_target_views - len(target_indices)
                 target_indices += shuffled_src_views[
-                    self.view_sampler.num_context_views : self.view_sampler.num_context_views + missing
+                    self.num_context_views : self.num_context_views + missing
                 ]
 
             all_ids = context_indices + target_indices

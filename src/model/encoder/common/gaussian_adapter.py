@@ -146,19 +146,6 @@ class GaussianAdapter(nn.Module):
             rotations=w_rotations.broadcast_to((*scales.shape[:-1], 4)),
         )
 
-    def get_scale_multiplier(
-        self,
-        intrinsics: Float[Tensor, "*#batch 3 3"],
-        pixel_size: Float[Tensor, "*#batch 2"],
-        multiplier: float = 0.1,
-    ) -> Float[Tensor, " *batch"]:
-        xy_multipliers = multiplier * einsum(
-            intrinsics[..., :2, :2].inverse(),
-            pixel_size,
-            "... i j, j -> ... i",
-        )
-        return xy_multipliers.sum(dim=-1)
-
     @property
     def d_sh(self) -> int:
         return (self.cfg.sh_degree + 1) ** 2

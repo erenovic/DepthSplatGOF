@@ -1,4 +1,5 @@
 import torch
+from pathlib import Path
 from jaxtyping import Float
 from torch import Tensor
 from torch import nn
@@ -6,9 +7,11 @@ import torch.nn.functional as F
 from einops import rearrange
 import numpy as np
 from dataclasses import dataclass
+import plotly.graph_objects as go
 from spconv.pytorch import SparseConvTensor, SparseSequential, SubMConv3d, ToDense
 
 from .sdf_network import LatentSDFLayer
+from .sparse_net import SparseCostRegNet, ConvBnReLU
 
 
 @dataclass
@@ -58,17 +61,13 @@ class FeatureVolume(nn.Module):
             torch.tensor(cfg.transformation_scale), requires_grad=True
         )
 
-        self.sparse_costreg_net = SparseSequential(
-            SubMConv3d(128+3*2, 128, 3),
-            nn.ReLU(),
-            SubMConv3d(128, 64, 3, indice_key="subm0"),
-            nn.ReLU(),
-            SubMConv3d(64, 64, 3, indice_key="subm0"),
-            nn.ReLU(),
-            SubMConv3d(64, 32, 3, indice_key="subm0"),
-            nn.ReLU(),
-            SubMConv3d(32, cfg.sparse_regnet_d_out, 3, indice_key="subm0"),
-            ToDense()
+        self.compress_layer = ConvBnReLU(
+            67, 16, 3, 1, 1,
+        )
+
+        # Should have 16 input features, can use a compress layer
+        self.sparse_costreg_net = SparseCostRegNet(
+            d_in=16*2, d_out=cfg.sparse_regnet_d_out
         )
 
         self.sdf_network = LatentSDFLayer(
@@ -98,12 +97,14 @@ class FeatureVolume(nn.Module):
         intrinsics: Float[Tensor, "b v 3 3"],
         extrinsics: Float[Tensor, "b v 4 4"],
         img_shape: tuple[int, int],
-    ) -> None:
+    ):
         
         bs, v, _, _ = intrinsics.shape
 
         coords = generate_grid(self.vol_dims, 1)
         coords = coords.view(3, -1).to(intrinsics.device)  # [3, num_pts]
+
+        feats = self.compress_layer(features2D)
 
         # Prepend a batch index to the flattened coordinates and repeat for each batch
         up_coords = []
@@ -116,16 +117,14 @@ class FeatureVolume(nn.Module):
         # TODO: Backprojection is probably wrong now!
         multiview_feature_volume, multiview_volume_mask = self.backproject_features(
             coords=up_coords, 
-            features2D=features2D, 
+            features2D=feats, 
             intrinsics=intrinsics, 
             extrinsics=extrinsics,
             img_shape=img_shape,
             return_only_mask=False
         )
         frustum_mask = torch.sum(multiview_volume_mask, dim=-1) > self.minimum_visible_views  # ! here should be large
-        multiview_feature_volume = multiview_feature_volume[frustum_mask]
-        multiview_volume_mask = multiview_volume_mask[frustum_mask]
-        up_coords = up_coords[frustum_mask]  # [num_pts_valid, 4]
+        _up_coords = up_coords[frustum_mask]  # [num_pts_valid, 4]
 
         # multiview_feature_volume, multiview_volume_mask = self.backproject_features(
         #     coords=up_coords,
@@ -148,13 +147,23 @@ class FeatureVolume(nn.Module):
         # up_coords = up_coords[frustum_mask]  # [num_pts_valid, 4]
 
         # Aggregate features
-        costvar_mean = self.aggregate_features(multiview_feature_volume, multiview_volume_mask)
+        costvar_mean = self.aggregate_features(
+            multiview_feature_volume[frustum_mask], 
+            multiview_volume_mask[frustum_mask]
+        )
 
         # directly use sparse tensor to avoid point2voxel operations
-        sparse_feat = SparseConvTensor(features=costvar_mean, indices=up_coords.type(torch.int32), spatial_shape=list(self.vol_dims), batch_size=bs)
+        sparse_feat = SparseConvTensor(
+            features=costvar_mean, 
+            indices=_up_coords.type(torch.int32), 
+            spatial_shape=list(self.vol_dims), 
+            batch_size=bs
+        )
 
         dense_feature_volume = self.sparse_costreg_net(sparse_feat)
         self.feature_volume = dense_feature_volume
+        
+        return multiview_volume_mask, up_coords
 
     def backproject_features(
         self, 
@@ -203,6 +212,13 @@ class FeatureVolume(nn.Module):
             mask = (im_grid.abs() <= 1)
             mask = (mask.sum(dim=-1) == 2) & (im_z > 0)
             mask = mask.permute(1, 0).contiguous()  # [num_pts, nviews]
+            
+            # frustum_mask = mask.sum(dim=-1) > self.minimum_visible_views
+            # plot_visibility_volume(
+            #     grid_batch,
+            #     frustum_mask,
+            #     Path("visibility_mask_batch_{}.html".format(batch))
+            # )
 
             mask_volume_all[batch_ind] = mask.to(torch.int32)
 
@@ -254,8 +270,6 @@ class FeatureVolume(nn.Module):
         clamped_positions = torch.flip(clamped_positions, dims=[-1])
 
         volume_features = grid_sample_3d(self.feature_volume, clamped_positions)
-
-        print(volume_features.shape, volume_features.min(), volume_features.max())
 
         volume_features = rearrange(
             volume_features,
@@ -458,3 +472,93 @@ def grid_sample_3d(volume, optical):
     out_val = torch.where(mask, out_val, torch.zeros_like(out_val).float().to(out_val.device))
 
     return out_val
+
+
+def plot_sdf_volume(U, path: Path):
+    # Subsample by taking every 9th point
+    subsample_factor = 18
+    U_subsampled = U[::subsample_factor, ::subsample_factor, ::subsample_factor]
+
+    resolution = U_subsampled.shape[0]
+
+    # Create a grid of coordinates corresponding to U_subsampled
+    x = np.linspace(-1, 1, resolution)
+    y = np.linspace(-1, 1, resolution)
+    z = np.linspace(-1, 1, resolution)
+    X, Y, Z = np.meshgrid(x, y, z, indexing='ij')
+
+    # Flatten the grid and SDF values
+    points = np.vstack([X.ravel(), Y.ravel(), Z.ravel()]).T
+    values = U_subsampled.ravel()
+
+    # Separate positive and negative values for coloring
+    colors = np.where(values > 0, 'blue', 'red')
+
+    # Create a scatter plot
+    fig = go.Figure()
+
+    # Add points to the scatter plot
+    fig.add_trace(go.Scatter3d(
+        x=points[:, 0],  # X coordinates
+        y=points[:, 1],  # Y coordinates
+        z=points[:, 2],  # Z coordinates
+        mode='markers',
+        marker=dict(
+            size=10,
+            color=colors,  # Use color array for signs
+            opacity=0.2
+        )
+    ))
+
+    # Customize the layout
+    fig.update_layout(
+        title="Signed Distance Function Visualization",
+        scene=dict(
+            xaxis_title="X",
+            yaxis_title="Y",
+            zaxis_title="Z"
+        )
+    )
+
+    # Save or display
+    fig.write_html(str(path))  # Save to an HTML file
+    # print(f"Plot saved as {s}")
+
+
+def plot_visibility_volume(coordinates: Tensor, frustum_mask: Tensor, path: Path):
+    # Filter coordinates using the mask
+    filtered_coordinates = coordinates[frustum_mask]
+
+    # Convert to numpy for Plotly
+    filtered_coordinates_np = filtered_coordinates.cpu().numpy()[::18]  # Subsample by taking every 18th point
+
+    # Create a 3D scatter plot
+    fig = go.Figure(
+        data=[
+            go.Scatter3d(
+                x=filtered_coordinates_np[:, 0],  # X-coordinates
+                y=filtered_coordinates_np[:, 1],  # Y-coordinates
+                z=filtered_coordinates_np[:, 2],  # Z-coordinates
+                mode='markers',
+                marker=dict(
+                    size=1,
+                    color='blue',  # You can also map a scalar for color
+                    opacity=0.2
+                )
+            )
+        ]
+    )
+
+    # Customize layout
+    fig.update_layout(
+        scene=dict(
+            xaxis_title="X",
+            yaxis_title="Y",
+            zaxis_title="Z",
+        ),
+        title="Filtered Points Visualization",
+    )
+
+    # Save or display
+    fig.write_html(str(path))  # Save to an HTML file
+    # print(f"Visibility mask plot saved as {title}")

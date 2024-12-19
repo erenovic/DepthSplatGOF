@@ -116,8 +116,6 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         
         print(cyan(f"Extracted mesh successfully..."))
 
-        breakpoint()
-
         num_vertices = np.asarray(mesh.vertices).shape[0]
         num_faces = np.asarray(mesh.faces).shape[0]
         
@@ -135,7 +133,7 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
                 "num_faces": num_faces
             },
             "gpu_model": gpu_model,
-            "img_ids": [cam.image_name for cam in ctxt_cameras],
+            "img_ids": [cam.uid for cam in ctxt_cameras],
             "img_shape": (ctxt_cameras[0].image_height, ctxt_cameras[0].image_width),
         }
         with open(save_dir / "mesh_results.json", "w") as f:

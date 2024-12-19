@@ -52,6 +52,7 @@ from .decoder.decoder import Decoder, DepthRenderingMode, DecoderOutput
 from .encoder.encoder_depthsplat import EncoderDepthSplat
 from .types import Gaussians
 from .encoder.visualization.encoder_visualizer import EncoderVisualizer
+from .encoder.feature_volume.feature_volume import plot_visibility_volume, plot_sdf_volume
 from src.loss.loss_depth import LossDepth, LossDepthCfgWrapper, LossDepthCfg
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
@@ -308,7 +309,7 @@ class ModelWrapper(LightningModule):
             elif loss_fn.name == "sdf_regularization":
                 loss: Tensor = loss_fn.forward(
                     output,
-                    pred_depth_probs,
+                    pred_depths,
                     feature_volume=self.encoder.feature_volume,
                     batch=batch,
                     gaussians=gaussians,
@@ -1549,7 +1550,11 @@ class ModelWrapper(LightningModule):
                         param.requires_grad = False
 
             optimizer = torch.optim.AdamW(
-                [{"params": params, "lr": self.optimizer_cfg.lr}],
+                [
+                    {"params": params, "lr": self.optimizer_cfg.lr},
+                    {"params": feature_volume_params, "lr": feat_vol_lr},
+                    {"params": transformation_scale_params, "lr": trans_scale_lr},
+                ],
                 weight_decay=self.optimizer_cfg.weight_decay,
             )
 

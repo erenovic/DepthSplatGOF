@@ -122,13 +122,14 @@ class LossSDFRegularization(
         )
         uniform_depth_samples = uniform_depth_samples.view(1, 1, 1, -1).repeat(B, V, n_rays, 1)
         # Scale it to near and far depth values
-        near = batch["context"]["near"][..., None, None]
+        # near = batch["context"]["near"][..., None, None]
+        near = 0.0
         far = batch["context"]["far"][..., None, None]
         uniform_depth_samples = near + uniform_depth_samples * (far - near)
         perturb = torch.normal(
-            mean=0.0, std=0.1, size=(B, V, n_rays, n_uniform_samples_per_ray), device=predicted_depths.device
+            mean=0.0, std=1.0, size=(B, V, n_rays, n_uniform_samples_per_ray), device=predicted_depths.device
         )
-        uniform_depth_samples = uniform_depth_samples + perturb * (far - near) / n_uniform_samples_per_ray
+        uniform_depth_samples = uniform_depth_samples + perturb * (far - near) / (2 * n_uniform_samples_per_ray)
 
         depth_samples = torch.cat([depth_samples, uniform_depth_samples], dim=-1)
 
@@ -158,11 +159,11 @@ class LossSDFRegularization(
         )
 
         # 2. Far surface points:
-        # far_surface_mask = pseudo_gt_sdf > self.cfg.truncation_threshold
-        # far_surface_loss = self.far_surface_loss(sampled_sdf_values[far_surface_mask])
-        far_surface_loss = torch.tensor(0.0, device=predicted_depths.device)
+        far_surface_mask_front = pseudo_gt_sdf > self.cfg.truncation_threshold
+        far_surface_mask_behind = pseudo_gt_sdf < -self.cfg.truncation_threshold
+        far_surface_loss = self.far_surface_loss(sampled_sdf_values[far_surface_mask_front])
 
-        pts_random = torch.rand([B, 2048, 3]).float().to(predicted_depths.device) * 2 - 1
+        pts_random = torch.rand([B, 1024, 3]).float().to(predicted_depths.device) * 2 - 1
         sdf_random, _, _ = feature_volume.get_sdf_from_feature_volume(
             rearrange(pts_random, "b r xyz -> b () () r xyz")
         )
@@ -175,7 +176,11 @@ class LossSDFRegularization(
         # 3. Apply sparseness loss from SparseNeuS (all points are estimated as surface otherwise)
         sparse_loss = torch.mean(torch.exp(-self.cfg.tau * sdf_random.abs()))
         sparse_loss += torch.mean(
-            torch.exp(-self.cfg.tau * (sampled_sdf_values[~near_surface_mask].abs()))
+            torch.exp(-self.cfg.tau * (sampled_sdf_values[far_surface_mask_behind].abs()))
+        )
+        # Boost front a bit more because it has more impact on rendering (ray-marching)
+        sparse_loss += 2 * torch.mean(
+            torch.exp(-self.cfg.tau * (sampled_sdf_values[~far_surface_mask_front].abs()))
         )
 
         print(
@@ -190,23 +195,17 @@ class LossSDFRegularization(
             positions=rearrange(sampled_points, "b v r s xyz -> b () () (v r s) xyz"), 
             volume_features=sampled_volume_features
         )
-        # random_gradients = feature_volume.get_gradients(
-        #     positions=rearrange(pts_random, "b r xyz -> b () () r xyz"),
-        #     volume_features=volume_features_random
-        # )
         eikonal_loss_sampled = torch.mean(
             (torch.linalg.norm(sampled_gradients, ord=2, dim=-1) - 1.0) ** 2
         )
-        # eikonal_loss_random = torch.mean(
-        #     (torch.linalg.norm(random_gradients, ord=2, dim=-1) - 1.0) ** 2
-        # )
         eikonal_loss = eikonal_loss_sampled
 
-        print(f"Losses: {(self.cfg.near_surface_weight * near_surface_loss):.3f}, "
-              f"{(self.cfg.far_surface_weight * far_surface_loss):.3f}, "
-              f"{(self.cfg.sparse_weight * sparse_loss):.3f}, "
-              f"{(self.cfg.eikonal_weight * eikonal_loss):.3f}"
-              )
+        print(
+            f"Losses: {(self.cfg.near_surface_weight * near_surface_loss):.3f}, "
+            f"{(self.cfg.far_surface_weight * far_surface_loss):.3f}, "
+            f"{(self.cfg.sparse_weight * sparse_loss):.3f}, "
+            f"{(self.cfg.eikonal_weight * eikonal_loss):.3f}"
+        )
 
         total_loss = (
             self.cfg.near_surface_weight * near_surface_loss +

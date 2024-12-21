@@ -115,11 +115,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         # unet
         # concat(img, features, sdf_features, depth, match_prob)
-        in_channels = (
-            3 + feature_upsampler_channels + 
-            (self.cfg.feature_volume.sdf_network_d_hidden - 1) + 
-            1 + 1
-        )
+        in_channels = 3 + feature_upsampler_channels + 1 + 1
         channels = self.cfg.gaussian_regressor_channels
 
         modules = [
@@ -185,7 +181,7 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
                             num_gaussian_parameters, 3, 1, 1, padding_mode='replicate')
             )
 
-        self.feature_volume = FeatureVolume(cfg.feature_volume)
+        self.feature_volume = FeatureVolume(channels, cfg.feature_volume)
 
         # # Uncertainty mask takes the depth_prob_distr and generates a mask
         # # close to 1 for certain depths and close to 0 for uncertain depths
@@ -319,8 +315,18 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             ),
             dim=1,
         )
+
+        # unet input
+        concat = torch.cat((
+            features_and_images,
+            rearrange(depth, "b v h w -> (b v) () h w"),
+            match_prob,
+        ), dim=1)
+
+        out = self.gaussian_regressor(concat)
+
         volume_mask, up_coords = self.feature_volume.construct_3d_volume(
-            features2D=features_and_images, 
+            features2D=out, 
             cost_volume=results_dict["cost_volume"],
             intrinsics=context["intrinsics"],
             extrinsics=context["extrinsics"],
@@ -343,23 +349,9 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             sdf_features, "b (v h w) c -> b v h w c", v=v, h=h, w=w
         ).permute(0, 1, 4, 2, 3)  # [B, V, C, H, W]
 
-        # unet input
-        concat = torch.cat(
-            (
-                features_and_images,
-                rearrange(sdf_features, "b v c h w -> (b v) c h w"),
-                rearrange(depth, "b v h w -> (b v) () h w"),
-                # match_prob.detach(),
-                match_prob,
-            ), dim=1
-        )
-
-        out = self.gaussian_regressor(concat)
-
         concat = [
             out,
-            rearrange(context["image"], "b v c h w -> (b v) c h w"),
-            features,
+            features_and_images,
             rearrange(sdf_features, "b v c h w -> (b v) c h w"),
             match_prob
         ]
@@ -416,12 +408,14 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             "... (srf c) -> ... srf c",
             srf=self.cfg.num_surfaces,
         )
-        offset_xyz = gaussians[..., :3].sigmoid()    # [B, V, H*W, 1, 2]
+        offset_xyz = gaussians[..., :3].tanh()    # [B, V, H*W, 1, 2]
         
         means = (
-            rearrange(context["far"] - context["near"], "b v -> b v () () ()") / 
-            (self.cfg.num_depth_candidates - 1)
-        ) * offset_xyz + rearrange(initial_position, "b v h w xyz -> b v (h w) () xyz")
+            rearrange(context["far"] - context["near"], "b v -> b v () () ()") 
+            / (self.cfg.num_depth_candidates - 1)
+        ) * offset_xyz
+
+        means += rearrange(initial_position, "b v h w xyz -> b v (h w) () xyz")
         
         sh_input_images = context["image"]
 

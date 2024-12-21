@@ -179,8 +179,8 @@ class LossSDFRegularization(
             torch.exp(-self.cfg.tau * (sampled_sdf_values[far_surface_mask_behind].abs()))
         )
         # Boost front a bit more because it has more impact on rendering (ray-marching)
-        sparse_loss += 2 * torch.mean(
-            torch.exp(-self.cfg.tau * (sampled_sdf_values[~far_surface_mask_front].abs()))
+        sparse_loss += 4 * torch.mean(
+            torch.exp(-self.cfg.tau * (sampled_sdf_values[far_surface_mask_front].abs()))
         )
 
         print(

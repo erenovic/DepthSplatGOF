@@ -68,15 +68,9 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
     resolution = 360
     threshold = 0.0
 
-    for iteration, (ctxt_cameras, tgt_cameras, mesh_cameras, test_num) in enumerate(dataset, 1):
+    for iteration, (ctxt_cameras, _, _, test_num) in enumerate(dataset, 1):
         ctxt_cameras = patch_shim(
             ctxt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
-        )
-        tgt_cameras = patch_shim(
-            tgt_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
-        )
-        mesh_cameras = patch_shim(
-            mesh_cameras, cfg.model.encoder.shim_patch_size * cfg.model.encoder.downscale_factor
         )
 
         scene = "_".join(ctxt_cameras[0].image_name.split("_")[:-1])
@@ -110,6 +104,11 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
         vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
         scale_matrix = ctxt_cameras[0].scale_matrix.detach().cpu().numpy()
         vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+
+        # Revert the reference frame view
+        transform_matrix = ctxt_cameras[0].trans_matrix.detach().cpu().numpy()
+        vertices_homo = np.concatenate([vertices, np.ones_like(vertices[:, :1])], axis=1)
+        vertices = np.matmul(transform_matrix, vertices_homo[:, :, None])[:, :3, 0]
 
         mesh = trimesh.Trimesh(vertices, triangles)
         mesh.export(f"{save_dir}/final_mesh.ply")

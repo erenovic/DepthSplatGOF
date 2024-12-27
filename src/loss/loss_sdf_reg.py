@@ -6,6 +6,7 @@ from typing import Callable
 from torch import Tensor
 from einops import repeat, rearrange
 from torch.nn import functional as F
+import math
 
 from ..dataset.types import BatchedExample
 from ..model.decoder.decoder import DecoderOutput
@@ -14,13 +15,13 @@ from .loss import Loss
 from src.geometry.projection import get_world_rays, sample_image_grid
 from src.model.encoder.feature_volume.feature_volume import FeatureVolume
 
-from torchviz import make_dot
+# from torchviz import make_dot
 
 
 @dataclass
 class LossSDFRegularizationCfg:
     near_surface_weight: float
-    far_surface_weight: float
+    far_surface_weight_multiplier: float
     sparse_weight: float
     eikonal_weight: float
     apply_after_step: int
@@ -40,6 +41,12 @@ class LossSDFRegularizationCfgWrapper:
 class LossSDFRegularization(
     Loss[LossSDFRegularizationCfg, LossSDFRegularizationCfgWrapper]
 ):  
+    def __init__(self, cfg: LossSDFRegularizationCfgWrapper):
+        super().__init__(cfg)
+        self.far_surface_weight = math.exp(
+            self.cfg.tau * self.cfg.truncation_threshold
+        ) * self.cfg.far_surface_weight_multiplier 
+
     def loss_weight(self, global_step: int) -> float:
         max_weight = self.cfg.weight
 
@@ -88,27 +95,19 @@ class LossSDFRegularization(
             shuffled_indices = torch.randint(0, (H * W), (B, V, n_rays), device=intr.device)
             sampled_coords = flat_xy[shuffled_indices]
 
-            # print("SAMPLED_COORDS", sampled_coords.shape)
-
             origins, directions = get_world_rays(
                 sampled_coords, 
                 intrinsics=repeat(intr, "b v i j -> b v n_rays i j", n_rays=n_rays),
                 extrinsics=repeat(extr, "b v i j -> b v n_rays i j", n_rays=n_rays)
             )   # (B, V, N, 3), (B, V, N, 3)
 
-            # print("ORIGINS", origins.shape)
-
         # Sample depth values as a Gaussian distribution around the predicted depth
         # pred_depth = prediction.depth[:, :V]   # Shape: (B, V, H, W)
         pred_depth = predicted_depths.detach()
 
-        # print("PRED_DEPTH", pred_depth.shape)
-
         sampled_pred_depths = torch.gather(
             pred_depth.view(B, V, -1), dim=-1, index=shuffled_indices
         )
-
-        # print("SAMPLED_PRED_DEPTHS", sampled_pred_depths.shape)
 
         depth_samples = torch.normal(
             mean=sampled_pred_depths.unsqueeze(-1).repeat(1, 1, 1, n_importance_samples_per_ray),
@@ -133,14 +132,14 @@ class LossSDFRegularization(
 
         depth_samples = torch.cat([depth_samples, uniform_depth_samples], dim=-1)
 
-        # print("DEPTH_SAMPLES", depth_samples.shape)
-
         sampled_points = origins.unsqueeze(-2) + directions.unsqueeze(-2) * depth_samples.unsqueeze(-1)
-
-        # print("SAMPLED_POINTS", sampled_points.shape)
         
         # Surface inside is negative, outside is positive
         pseudo_gt_sdf = sampled_pred_depths.unsqueeze(-1) - depth_samples
+
+        if sampled_points.shape[0] != feature_volume.feature_volume.shape[0]:
+            # We need to do this in case we are also supervising the intermediate depth
+            feature_volume.feature_volume = feature_volume.feature_volume[:sampled_points.shape[0]]
 
         # Compute the SDF values at the sampled points
         sampled_sdf_values, _, sampled_volume_features = feature_volume.get_sdf_from_feature_volume(
@@ -161,7 +160,13 @@ class LossSDFRegularization(
         # 2. Far surface points:
         far_surface_mask_front = pseudo_gt_sdf > self.cfg.truncation_threshold
         far_surface_mask_behind = pseudo_gt_sdf < -self.cfg.truncation_threshold
-        far_surface_loss = self.far_surface_loss(sampled_sdf_values[far_surface_mask_front])
+        # far_surface_loss = self.far_surface_loss(sampled_sdf_values[far_surface_mask_front])
+        far_surface_loss = torch.mean(
+            torch.exp(-self.cfg.tau * (sampled_sdf_values[far_surface_mask_behind].abs()))
+        )
+        far_surface_loss += torch.mean(
+            torch.exp(-self.cfg.tau * (sampled_sdf_values[far_surface_mask_front].abs()))
+        )
 
         pts_random = torch.rand([B, 1024, 3]).float().to(predicted_depths.device) * 2 - 1
         sdf_random, _, _ = feature_volume.get_sdf_from_feature_volume(
@@ -175,13 +180,6 @@ class LossSDFRegularization(
 
         # 3. Apply sparseness loss from SparseNeuS (all points are estimated as surface otherwise)
         sparse_loss = torch.mean(torch.exp(-self.cfg.tau * sdf_random.abs()))
-        sparse_loss += torch.mean(
-            torch.exp(-self.cfg.tau * (sampled_sdf_values[far_surface_mask_behind].abs()))
-        )
-        # Boost front a bit more because it has more impact on rendering (ray-marching)
-        sparse_loss += 4 * torch.mean(
-            torch.exp(-self.cfg.tau * (sampled_sdf_values[far_surface_mask_front].abs()))
-        )
 
         print(
             f"Pseudo GT sdf: {pseudo_gt_sdf.mean():.3f}, "
@@ -202,14 +200,14 @@ class LossSDFRegularization(
 
         print(
             f"Losses: {(self.cfg.near_surface_weight * near_surface_loss):.3f}, "
-            f"{(self.cfg.far_surface_weight * far_surface_loss):.3f}, "
+            f"{(self.far_surface_weight * far_surface_loss):.3f}, "
             f"{(self.cfg.sparse_weight * sparse_loss):.3f}, "
             f"{(self.cfg.eikonal_weight * eikonal_loss):.3f}"
         )
 
         total_loss = (
             self.cfg.near_surface_weight * near_surface_loss +
-            self.cfg.far_surface_weight * far_surface_loss +
+            self.far_surface_weight * far_surface_loss +
             self.cfg.sparse_weight * sparse_loss +
             self.cfg.eikonal_weight * eikonal_loss
         )
@@ -217,6 +215,7 @@ class LossSDFRegularization(
         return total_loss
     
     def near_surface_loss(self, sdf_values: Tensor, dist_to_surface: Tensor):
+        # return torch.mean(torch.exp(self.cfg.tau * torch.abs(sdf_values - dist_to_surface)))
         return torch.mean(torch.abs(sdf_values - dist_to_surface))
 
     def far_surface_loss(self, sdf_values: Tensor):

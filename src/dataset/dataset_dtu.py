@@ -140,6 +140,15 @@ class DatasetDTU(IterableDataset):
             unscaled_extrinsics, unscaled_intrinsics, near_fars = self.load_cam_info_from_txt(
                 all_ids
             ) # w2c, K, near_far
+
+            # Use reference view to adjust other camera views
+            if self.stage in ["test", "mesh_gof", "mesh_tsdf", "mesh_sdf"]: 
+                ref_view = 23
+            
+            ref_view_idx = all_ids.index(ref_view)
+            w2c_ref_view = unscaled_extrinsics[ref_view_idx]
+            w2c_inv_ref_view = torch.inverse(w2c_ref_view)
+            unscaled_extrinsics = einsum(unscaled_extrinsics, w2c_inv_ref_view, "v i j, j k -> v i k")                
         
             # Load the images.
             images = self.load_mvs_training_images(scan, light_idx, all_ids)
@@ -211,6 +220,7 @@ class DatasetDTU(IterableDataset):
                 },
                 "scene": scan,
                 "scale_matrix": scale_matrix,
+                "trans_matrix": w2c_inv_ref_view,
                 "extrinsic_render_view": unscaled_extrinsics[:len(context_indices)],
                 "intrinsic_render_view": unnormalized_intrinsics[:len(context_indices)],
             }

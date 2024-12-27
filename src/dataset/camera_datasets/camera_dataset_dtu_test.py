@@ -9,6 +9,7 @@ import json
 import numpy as np
 import cv2 as cv
 import itertools
+from einops import rearrange, einsum
 
 from ..dataset import DatasetCfgCommon
 from ..types import Stage
@@ -119,6 +120,14 @@ class CameraDatasetDTUTest(CameraDataset):
                 scene_path, context_indices
             ) # c2w, K, near_far
 
+            # Transform from world system to reference view system
+            ref_view_idx = 0
+            c2w_ref_view = unscaled_extrinsics[ref_view_idx]
+            # w2c_inv_ref_view = torch.inverse(w2c_ref_view)
+            w2c_unscaled = torch.inverse(unscaled_extrinsics)
+            w2c_unscaled = einsum(w2c_unscaled, c2w_ref_view, "v i j, j k -> v i k")                
+            unscaled_extrinsics = torch.inverse(w2c_unscaled)
+
             image_paths = sorted((scene_path / "image").glob("*.png"))
             images = self.convert_images(image_paths).to("cuda")
 
@@ -134,15 +143,15 @@ class CameraDatasetDTUTest(CameraDataset):
             )
             H, W = images.shape[-2:]
 
-            w2c = torch.inverse(unscaled_extrinsics)
+            # w2c = torch.inverse(unscaled_extrinsics)
             scale_matrix, scale_factor = calculate_scale_matrix(
-                img_hw=(H, W), extrinsics=w2c, intrinsics=intrinsics,
+                img_hw=(H, W), extrinsics=w2c_unscaled, intrinsics=intrinsics,
                 near_fars=near_fars, factor=1.1
             )
             scale_matrix = torch.from_numpy(scale_matrix)
 
             unnormalized_intrinsics, extrinsics, near_fars, _ = self.scale_camera_parameters(
-                intrinsics=intrinsics, extrinsics=w2c, depths=None,
+                intrinsics=intrinsics, extrinsics=w2c_unscaled, depths=None,
                 scale_matrix=scale_matrix, scale_factor=scale_factor
             )
             
@@ -170,6 +179,7 @@ class CameraDatasetDTUTest(CameraDataset):
                     extrinsics_render_view=unscaled_extrinsics[order],
                     intrinsics_render_view=unnormalized_intrinsics[order],
                     scale_matrix=scale_matrix,
+                    trans_matrix=c2w_ref_view,
                     gt_alpha_mask=None,
                 ).to(images.device)
 

@@ -41,6 +41,7 @@ class Camera(nn.Module):
             extrinsics_render_view: Float[Tensor, "4 4"],
             intrinsics_render_view: Float[Tensor, "3 3"],
             scale_matrix: Float[Tensor, "4 4"],
+            trans_matrix: Float[Tensor, "4 4"],
             image: Float[Tensor, "3 h w"],
             raw_image_shape: tuple[int, int],
             image_name: str, 
@@ -71,6 +72,7 @@ class Camera(nn.Module):
         self.extrinsics_render_view = extrinsics_render_view.to(self.data_device)
         self.intrinsics_render_view = intrinsics_render_view.to(self.data_device)
         self.scale_matrix = scale_matrix.to(self.data_device)
+        self.trans_matrix = trans_matrix.to(self.data_device)
 
         self.raw_image_shape = raw_image_shape
 
@@ -250,6 +252,7 @@ def get_intermediate_cameras(cam_a: Camera, cam_b: Camera, num_frames: int = 150
             extrinsics_render_view=extrinsics_render_view[index],
             intrinsics_render_view=intrinsics_render_view[index],
             scale_matrix=cam_a.scale_matrix,
+            trans_matrix=cam_a.trans_matrix,
             gt_alpha_mask=None
         )
         for index in range(num_frames)
@@ -298,6 +301,7 @@ def patch_shim(cams: list[Camera], patch_size: int) -> list[Camera]:
                 extrinsics_render_view=cam.extrinsics_render_view,
                 intrinsics_render_view=new_render_view_intrinsics,
                 scale_matrix=cam.scale_matrix,
+                trans_matrix=cam.trans_matrix,
                 gt_alpha_mask=cam.gt_alpha_mask
             )
         )

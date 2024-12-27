@@ -22,11 +22,12 @@ class FeatureVolumeCfg:
     num_minimum_visible_views: int
     pos_enc_num_freqs: int
     transformation_scale: float
+    sdf_network_bias: float
     sparse_regnet_d_out: int
     sdf_network_d_hidden: int
     sdf_network_n_layers: int
     sdf_activation: str
-
+    sdf_network_geometric_init: bool
 
 def generate_grid(n_vox, interval):
     """
@@ -47,7 +48,7 @@ def generate_grid(n_vox, interval):
 
 
 class FeatureVolume(nn.Module):
-    def __init__(self, cfg: FeatureVolumeCfg):
+    def __init__(self, d_compress_in: int, cfg: FeatureVolumeCfg):
         super().__init__()
 
         self.voxel_size = cfg.voxel_size
@@ -58,11 +59,11 @@ class FeatureVolume(nn.Module):
         self.minimum_visible_views = cfg.num_minimum_visible_views
 
         self.transformation_scale = nn.Parameter(
-            torch.tensor(cfg.transformation_scale), requires_grad=True
+            torch.tensor(cfg.transformation_scale), requires_grad=False
         )
 
         self.compress_layer = ConvBnReLU(
-            67, 16, 3, 1, 1,
+            d_compress_in, 16, 3, 1, 1,
         )
 
         # Should have 16 input features, can use a compress layer
@@ -76,7 +77,8 @@ class FeatureVolume(nn.Module):
             d_hidden=cfg.sdf_network_d_hidden,
             n_layers=cfg.sdf_network_n_layers,
             multires=cfg.pos_enc_num_freqs,
-            geometric_init=True,
+            bias=cfg.sdf_network_bias,
+            geometric_init=cfg.sdf_network_geometric_init,
             weight_norm=True,
             activation=cfg.sdf_activation,
             d_conditional_feature=cfg.sparse_regnet_d_out

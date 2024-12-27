@@ -3,7 +3,7 @@ from typing import Callable, Literal, TypedDict
 from jaxtyping import Float, Int64
 from torch import Tensor
 
-Stage = Literal["train", "val", "test"]
+Stage = Literal["train", "val", "test", "mesh_gof", "mesh_tsdf", "mesh_sdf"]
 
 
 # The following types mainly exist to make type-hinted keys show up in VS Code. Some

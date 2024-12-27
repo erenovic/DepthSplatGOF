@@ -2,7 +2,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Optional, Protocol, runtime_checkable
 import mcubes
-from trimesh import Trimesh
+import trimesh
 
 import moviepy.editor as mpy
 import torch
@@ -59,6 +59,11 @@ from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
 from src.surfacing.extract_mesh_sdf import extract_fields
 from src.logging import cyan
+from src.dataset.types import Stage
+from src.surfacing.extract_gof_mesh_from_batch import (
+    marching_tetrahedra_with_binary_search, subsample_mesh,
+    rescale_and_transform_vertices
+)
 
 
 @dataclass
@@ -66,6 +71,8 @@ class OptimizerCfg:
     lr: float
     warm_up_steps: int
     lr_monodepth: float
+    lr_feature_volume: float
+    lr_transformation_scale: float
     weight_decay: float
     disable_depth_predictor_optimization: bool
 
@@ -141,8 +148,10 @@ class ModelWrapper(LightningModule):
         losses: list[Loss],
         step_tracker: StepTracker | None,
         eval_data_cfg: Optional[DatasetCfg | None] = None,
+        mode: Stage = "train",
     ) -> None:
         super().__init__()
+        self.mode = mode
         self.optimizer_cfg = optimizer_cfg
         self.test_cfg = test_cfg
         self.train_cfg = train_cfg
@@ -406,12 +415,22 @@ class ModelWrapper(LightningModule):
                                 clamp_large_error=self.train_cfg.train_ignore_large_loss,
                                 valid_depth_mask=valid_depth_mask,
                             )
+                        elif loss_fn.name == "sdf_regularization":
+                            loss: Tensor = loss_fn.forward(
+                                curr_output,
+                                curr_pred_depths_intermediate,
+                                feature_volume=self.encoder.feature_volume,
+                                batch=batch,
+                                gaussians=gaussians,
+                                global_step=self.global_step,
+                                valid_depth_mask=valid_depth_mask,
+                            )
                         elif loss_fn.name == "depth_predictor_teacher":
                             curr_teacher_pred_depths_intermediate = teacher_depth_preds_intermediate[
                                 (batch_size * i) : (batch_size * (i + 1))
                             ]
                             loss: Tensor = loss_fn.forward(
-                                output,
+                                curr_output,
                                 curr_pred_depths_intermediate,
                                 batch,
                                 curr_teacher_pred_depths_intermediate,
@@ -462,9 +481,19 @@ class ModelWrapper(LightningModule):
                             clamp_large_error=self.train_cfg.train_ignore_large_loss,
                             valid_depth_mask=valid_depth_mask,
                         )
+                    elif loss_fn.name == "sdf_regularization":
+                        loss: Tensor = loss_fn.forward(
+                            output_intermediate,
+                            pred_depths_intermediate,
+                            feature_volume=self.encoder.feature_volume,
+                            batch=batch,
+                            gaussians=gaussians,
+                            global_step=self.global_step,
+                            valid_depth_mask=valid_depth_mask,
+                        )
                     elif loss_fn.name == "depth_predictor_teacher":
                         loss: Tensor = loss_fn.forward(
-                            output,
+                            output_intermediate,
                             pred_depths_intermediate,
                             batch,
                             teacher_depth_preds_intermediate,
@@ -560,8 +589,15 @@ class ModelWrapper(LightningModule):
         return total_loss
 
     # def on_after_backward(self) -> None:
-    #     print([name for name, param in self.encoder.feature_volume.named_parameters()])
-    #     breakpoint()
+    
+    #     if self.encoder.feature_volume.feature_volume.grad is not None and self.global_step % 10 == 0:
+    #         print(self.encoder.feature_volume.compress_layer.conv.weight.grad.sum())
+    #         print(self.encoder.feature_volume.sparse_costreg_net.conv0.conv.weight.grad.sum())
+    #         print(self.encoder.feature_volume.feature_volume.grad.sum())
+    #         breakpoint()
+
+        # print([name for name, param in self.encoder.feature_volume.named_parameters()])
+        # breakpoint()
         # valid_gradients = True
         # invalid_grads = []
         # for name, param in self.named_parameters():
@@ -1126,6 +1162,172 @@ class ModelWrapper(LightningModule):
 
                 self.extract_mesh_from_sdf()
 
+    def predict_step(self, batch, batch_idx: int):
+        batch: BatchedExample = self.data_shim(batch)
+        b, v, _, h, w = batch["target"]["image"].shape
+
+        assert b == 1, "Batch size must be 1 for prediction."
+        
+        (scene,) = batch["scene"]
+        scene_id, test_id = scene.split("_")
+
+        output_path = self.logger.save_dir
+        dataset_name = batch["dataset"][0]
+        nctxt = batch["context"]["image"].shape[1]
+        set_id = 0
+
+        save_path = (
+            output_path / (dataset_name + "_results") / "mesh" / 
+            f"nctxt{nctxt}" / f"set{set_id}" / scene_id / test_id / self.mode
+        )
+        os.makedirs(save_path, exist_ok=True)
+
+        print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
+
+        torch.cuda.synchronize()
+        mesh_time = time.time()
+
+        if self.mode == "mesh_sdf":
+            num_gaussians, num_vertices, num_faces = self.mesh_sdf(batch, save_path)
+        elif self.mode == "mesh_gof":
+            num_gaussians, num_vertices, num_faces = self.mesh_gof(batch, save_path)
+        elif self.mode == "mesh_tsdf":
+            num_gaussians, num_vertices, num_faces = self.mesh_tsdf(batch, save_path)
+
+        torch.cuda.synchronize()
+        mesh_time = time.time() - mesh_time
+        
+        # Save camera indices as a json file for context, target and mesh cameras
+        results = {
+            "scene_id": scene,
+            "image_shape": (h, w),
+            "num_context_views": nctxt,
+            "num_gaussians": num_gaussians,
+            "mesh_time": mesh_time,
+            "mesh_info": {
+                "num_faces": num_faces,
+                "num_vertices": num_vertices
+            },
+            "gpu_model": torch.cuda.get_device_name(0),
+            "img_ids": batch["context"]["index"][0].tolist(),
+            # "target_indices": [camera.uid for camera in tgt_cameras],
+            # "mesh_indices": [camera.uid for camera in mesh_cameras],
+            # "near": ctxt_cameras[0].znear.item(),
+            # "far": ctxt_cameras[0].zfar.item(),
+        }
+        with open(save_path / "mesh_results.json", "w") as f:
+            json.dump(results, f, indent=4)
+
+        # Empty cache at the end of each scene reconstruction
+        torch.cuda.empty_cache()
+
+    def mesh_sdf(self, batch, save_path: Path):
+        with self.benchmarker.time("encoder"):
+            gaussians = self.encoder(
+                batch["context"],
+                self.global_step,
+                deterministic=False,
+            )
+            volume_mask = gaussians["volume_mask"]
+            frustum_mask = torch.sum(
+                volume_mask, dim=-1
+            ) > self.encoder.feature_volume.minimum_visible_views
+            up_coords = gaussians["up_coords"]
+            gaussians = gaussians["gaussians"]
+
+            batch_ind = torch.nonzero(up_coords[:, 0] == 0).squeeze(1)
+            coords = up_coords[batch_ind][:, 1:]
+            frustum_mask = frustum_mask[batch_ind]
+
+        bound_min = torch.tensor([-1, -1, -1], dtype=torch.float32)
+        bound_max = torch.tensor([1, 1, 1], dtype=torch.float32)
+        resolution = 360
+        threshold = 0.0
+
+        # Extracts the SDF field
+        u = extract_fields(
+            self.encoder, 
+            bound_min, bound_max, 
+            resolution,
+            device=batch["target"]["image"].device
+        )
+        vertices, triangles = mcubes.marching_cubes(u, threshold)
+
+        b_max_np = bound_max.detach().cpu().numpy()
+        b_min_np = bound_min.detach().cpu().numpy()
+
+        # Scale the vertices back to the original space
+        vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
+        scale_matrix = batch["scale_matrix"][0].detach().cpu().numpy()
+        vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+
+        # Revert the reference frame view
+        transform_matrix = batch["trans_matrix"][0].detach().cpu().numpy()
+        vertices_homo = np.concatenate([vertices, np.ones_like(vertices[:, :1])], axis=1)
+        vertices = np.matmul(transform_matrix, vertices_homo[:, :, None])[:, :3, 0]
+
+        mesh = trimesh.Trimesh(vertices, triangles)
+        mesh_save_path = save_path / f"mesh_{self.global_step}.ply"
+        mesh.export(mesh_save_path)
+
+        imgs = hcat(add_label(vcat(*batch["context"]["image"][0]), "Context"))
+        prepped_imgs = prep_image(add_border(imgs))
+
+        # Save image
+        img_save_path = save_path / f"context_images.png"
+        Image.fromarray(prepped_imgs).save(str(img_save_path))
+
+        return len(gaussians), len(vertices), len(triangles)
+
+    def mesh_gof(self, batch, save_path: Path):
+        with self.benchmarker.time("encoder"):
+            gaussians = self.encoder(
+                batch["context"],
+                self.global_step,
+                deterministic=False,
+            )
+            gaussians = gaussians["gaussians"]
+
+        mesh_path = marching_tetrahedra_with_binary_search(
+            render_path=save_path,
+            batch=batch,
+            gaussians=gaussians,
+            background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
+            kernel_size=0.0,
+            scale_invariant=self.decoder.cfg.scale_invariant,
+            filter_mesh=True,
+            texture_mesh=True,
+            n_binary_steps=8,
+        )
+
+        SUBSAMPLE_RATIO = (256 * 256) / (576 * 800)
+        temp_path = subsample_mesh(mesh_path, SUBSAMPLE_RATIO)
+        reduced_mesh = trimesh.load(temp_path)
+
+        num_faces = np.asarray(reduced_mesh.faces).shape[0]
+        vertices = np.asarray(reduced_mesh.vertices)
+        num_vertices = vertices.shape[0]
+
+        new_vertices = rescale_and_transform_vertices(
+            vertices,
+            batch["scale_matrix"][0].detach().cpu().numpy(),
+            batch["trans_matrix"][0].detach().cpu().numpy(),
+        )
+        reduced_mesh.vertices = new_vertices
+        final_path = save_path / "final_mesh.ply"
+        reduced_mesh.export(str(final_path))
+
+        return len(gaussians), num_vertices, num_faces
+
+    def mesh_tsdf(self, batch, save_path: Path):
+        with self.benchmarker.time("encoder"):
+            gaussians = self.encoder(
+                batch["context"],
+                self.global_step,
+                deterministic=False,
+            )
+            depths = gaussians["depths"]
+
     @rank_zero_only
     def extract_mesh_from_sdf(self) -> None:
         start_t = time.time()
@@ -1144,7 +1346,7 @@ class ModelWrapper(LightningModule):
         time_skip_steps_dict = {"encoder": 0, "decoder": 0}
 
         for batch_idx, batch in tqdm(enumerate(full_testsets), total=1):
-            if batch_idx >= 3.0:
+            if batch_idx >= 1.0:
                 break
             print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
 
@@ -1198,14 +1400,20 @@ class ModelWrapper(LightningModule):
 
             plot_sdf_volume(u, path=plotly_dir / f"sdf_volume_iter_{self.global_step}.html")
         
-            # b_max_np = bound_max.detach().cpu().numpy()
-            # b_min_np = bound_min.detach().cpu().numpy()
+            b_max_np = bound_max.detach().cpu().numpy()
+            b_min_np = bound_min.detach().cpu().numpy()
 
-            # vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
-            # scale_matrix = batch["scale_matrix"][0].detach().cpu().numpy()
-            # vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+            # Scale the vertices back to the original space
+            vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
+            scale_matrix = batch["scale_matrix"][0].detach().cpu().numpy()
+            vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
 
-            mesh = Trimesh(vertices, triangles)
+            # Revert the reference frame view
+            transform_matrix = batch["trans_matrix"][0].detach().cpu().numpy()
+            vertices_homo = np.concatenate([vertices, np.ones_like(vertices[:, :1])], axis=1)
+            vertices = np.matmul(transform_matrix, vertices_homo[:, :, None])[:, :3, 0]
+
+            mesh = trimesh.Trimesh(vertices, triangles)
             save_path = Path(self.logger.save_dir) / "meshes" / f"{batch['scene'][0]}_{self.global_step}.ply"
             os.makedirs(save_path.parent, exist_ok=True)
             mesh.export(save_path)
@@ -1532,16 +1740,16 @@ class ModelWrapper(LightningModule):
             params = []
             feature_volume_params = []
             transformation_scale_params = []
-            feat_vol_lr = 0.002
-            trans_scale_lr = 0.005
+            feat_vol_lr = self.optimizer_cfg.lr_feature_volume
+            trans_scale_lr = self.optimizer_cfg.lr_transformation_scale
 
             for name, param in self.named_parameters():
-                if "depth_predictor" not in name:
-                    params.append(param)
-                elif "feature_volume.transformation_scale" in name:
+                if "feature_volume.transformation_scale" in name:
                     transformation_scale_params.append(param)
                 elif "feature_volume" in name:
                     feature_volume_params.append(param)
+                elif "depth_predictor" not in name:
+                    params.append(param)
                 else:
                     if ("regressor" in name) or ("upsampler" in name):
                         # params.append(param)
@@ -1572,8 +1780,8 @@ class ModelWrapper(LightningModule):
             new_params = []
             feature_volume_params = []
             transformation_scale_params = []
-            feat_vol_lr = 0.002
-            trans_scale_lr = 0.005
+            feat_vol_lr = self.optimizer_cfg.lr_feature_volume
+            trans_scale_lr = self.optimizer_cfg.lr_transformation_scale
 
             [name for name, _ in self.named_parameters()]
 

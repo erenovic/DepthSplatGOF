@@ -149,7 +149,7 @@ def train(cfg_dict: DictConfig):
         callbacks=callbacks,
         check_val_every_n_epoch=cfg.trainer.check_val_every_n_epoch,
         val_check_interval=cfg.trainer.val_check_interval,
-        enable_progress_bar=(cfg.mode == "test"),
+        enable_progress_bar=(cfg.mode in ["test", "mesh_gof", "mesh_tsdf", "mesh_sdf"]),
         gradient_clip_val=cfg.trainer.gradient_clip_val,
         max_steps=cfg.trainer.max_steps,
         num_sanity_val_steps=cfg.trainer.num_sanity_val_steps,
@@ -172,6 +172,7 @@ def train(cfg_dict: DictConfig):
         eval_data_cfg=(
             None if eval_cfg is None else eval_cfg.dataset
         ),
+        mode=cfg.mode,
     )
     data_module = DataModule(
         cfg.dataset,
@@ -264,12 +265,19 @@ def train(cfg_dict: DictConfig):
                     f"Loaded pretrained depth: {cfg.checkpointing.pretrained_depth}"
                 )
             )
-            
-        trainer.test(
-            model_wrapper,
-            datamodule=data_module,
-            ckpt_path=checkpoint_path,
-        )
+        
+        if cfg.mode == "test":
+            trainer.test(
+                model_wrapper,
+                datamodule=data_module,
+                ckpt_path=checkpoint_path,
+            )
+        elif "mesh" in cfg.mode:
+            trainer.predict(
+                model_wrapper,
+                datamodule=data_module,
+                ckpt_path=checkpoint_path,
+            )
 
 
 if __name__ == "__main__":

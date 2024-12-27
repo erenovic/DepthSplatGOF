@@ -93,7 +93,17 @@ class DatasetDTU(IterableDataset):
 
         if self.stage == "test":
             # testing on a subset for fast speed
-            self.metas = self.metas[::cfg.test_chunk_interval]
+            new_metas = []
+            for scene, index_entry in self.view_sampler.index.items():
+                new_metas.append(
+                    (
+                        scene,
+                        0,
+                        index_entry.context,
+                        index_entry.target,
+                    )
+                )
+            self.metas = new_metas
 
         # if True: # Overfit to single scene
         #     chosen_scene_metas = []
@@ -151,9 +161,13 @@ class DatasetDTU(IterableDataset):
             unscaled_extrinsics = einsum(unscaled_extrinsics, w2c_inv_ref_view, "v i j, j k -> v i k")                
         
             # Load the images.
-            images = self.load_mvs_training_images(scan, light_idx, all_ids)
-
-            depths = self.load_depths(scan, all_ids) # * self.SCALING_FACTOR
+            if self.stage not in ["test", "mesh_gof", "mesh_tsdf", "mesh_sdf"]:
+                images = self.load_mvs_training_images(scan, light_idx, all_ids)
+                depths = self.load_depths(scan, all_ids) # * self.SCALING_FACTOR
+            else:
+                scan_wo_test_num = "_".join(scan.split("_")[:-1])
+                images = self.load_mvs_training_images(scan_wo_test_num, light_idx, all_ids)
+                depths = self.load_depths(scan_wo_test_num, all_ids)
 
             # Scale and crop the images into desired shape, modify intrinsics
             images, intrinsics, depths, _ = rescale_and_crop(
@@ -218,6 +232,7 @@ class DatasetDTU(IterableDataset):
                     "far": near_fars[len(context_indices):, 1],
                     "index": torch.tensor(target_indices, dtype=torch.int32),
                 },
+                "dataset": "dtu",
                 "scene": scan,
                 "scale_matrix": scale_matrix,
                 "trans_matrix": w2c_inv_ref_view,
@@ -403,6 +418,7 @@ class DatasetDTU(IterableDataset):
             context_indices = shuffled_src_views[:self.num_context_views]
             target_indices = [ref_view]
 
+            # Find views that have close camera parameters to the context_indices
             tgt_view_candidates = sample_views(self.all_extrinsics, context_indices)
             additional_tgt_view_ids = [x for x in tgt_view_candidates if x not in context_indices]
             additional_tgt_view_ids = self.shuffle(additional_tgt_view_ids)

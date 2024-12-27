@@ -8,6 +8,7 @@ from tqdm import tqdm
 import numpy as np
 import trimesh
 from einops import einsum
+import open3d as o3d
 
 from src.dataset.camera_datasets.camera import Camera
 from tetranerf.utils.extension import cpp
@@ -15,6 +16,7 @@ from src.surfacing.utils.tetmesh import marching_tetrahedra
 from src.model.decoder.gof_render import integrate
 from src.gof_binding.utils.general_utils import build_rotation
 from src.model.types import Gaussians
+from src.logging import cyan
 
 
 def get_frustum_mask(
@@ -273,3 +275,22 @@ def marching_tetrahedra_with_binary_search(
         mesh.export(mesh_path)
 
     return mesh_path
+
+
+def subsample_mesh(mesh_path: Path, subsample_ratio: float):
+    # NOTE: Temporary solution: Subsample meshes to have fewer faces, required for
+    # mesh cleaning with frustum
+    estimated_mesh: o3d.geometry.TriangleMesh = o3d.io.read_triangle_mesh(str(mesh_path))
+    num_faces = np.asarray(estimated_mesh.triangles).shape[0]
+    # Subsample number of faces to have a similar number of faces to training config
+    tgt_number_of_triangles = int(num_faces * subsample_ratio)
+    print(cyan(f"Reducing number of faces from {num_faces} to {tgt_number_of_triangles}"))
+
+    reduced_mesh = estimated_mesh.simplify_quadric_decimation(
+        target_number_of_triangles=tgt_number_of_triangles
+    )
+    # Save reduced_mesh to temp and load back as trimesh
+    temp_path = "/tmp/reduced_mesh.ply"
+    o3d.io.write_triangle_mesh(temp_path, reduced_mesh)
+
+    return Path(temp_path)

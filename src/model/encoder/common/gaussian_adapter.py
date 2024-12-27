@@ -76,10 +76,9 @@ class GaussianAdapter(nn.Module):
         self,
         extrinsics: Float[Tensor, "*#batch 4 4"],
         intrinsics: Float[Tensor, "*#batch 3 3"] | None,
-        means: Float[Tensor, "b v hw 1 1 3"],
-        opacities: Float[Tensor, "b v hw 1 1"],
+        coordinates: Float[Tensor, "*#batch 2"],
         depths: Float[Tensor, "*#batch"] | None,
-        # opacities: Float[Tensor, "*#batch"],
+        opacities: Float[Tensor, "*#batch"],
         raw_gaussians: Float[Tensor, "*#batch _"],
         image_shape: tuple[int, int],
         eps: float = 1e-8,
@@ -110,7 +109,7 @@ class GaussianAdapter(nn.Module):
 
         # [2, 2, 65536, 1, 1, 3, 25]
         sh = rearrange(sh, "... (xyz d_sh) -> ... xyz d_sh", xyz=3)
-        sh = sh.broadcast_to((*depths.shape, 3, self.d_sh)) * self.sh_mask
+        sh = sh.broadcast_to((*opacities.shape, 3, self.d_sh)) * self.sh_mask
 
         if input_images is not None:
             # [B, V, H*W, 1, 1, 3]
@@ -136,6 +135,10 @@ class GaussianAdapter(nn.Module):
 
         # Create world-space covariance matrices.
         w_covariances = build_covariance(scales, w_rotations)
+
+        # Compute Gaussian means.
+        origins, directions = get_world_rays(coordinates, extrinsics, intrinsics)
+        means = origins + directions * depths[..., None]
 
         return Gaussians(
             means=means,

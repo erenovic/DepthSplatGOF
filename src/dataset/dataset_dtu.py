@@ -75,13 +75,15 @@ class DatasetDTU(IterableDataset):
         if cfg.far != -1:
             self.far = cfg.far
 
-        # if True: # Overfit to single scene
-        #     overfit_stage = "train"
-        #     chosen_scene = "scan4"
+        data_stage = self.data_stage
+
+        if cfg.overfit_to_scene: # Overfit to single scene
+            data_stage = "train"
+            chosen_scene = cfg.overfit_to_scene
 
         print(cyan("Loading all scenes together"))
         self.pair_filepath = cfg.roots[0] / "dtu_pairs.txt"
-        with open(cfg.roots[0] / (self.data_stage + ".txt")) as f:
+        with open(cfg.roots[0] / (data_stage + ".txt")) as f:
             self.scans = [line.rstrip() for line in f.readlines()]
 
         self.num_all_imgs = 49
@@ -105,13 +107,14 @@ class DatasetDTU(IterableDataset):
                 )
             self.metas = new_metas
 
-        # if True: # Overfit to single scene
-        #     chosen_scene_metas = []
-        #     for meta in self.metas:
-        #         if meta[0] == chosen_scene:
-        #             chosen_scene_metas.append(meta)
+        if cfg.overfit_to_scene: # Overfit to single scene
+            # self.metas, _ = self.build_metas()
+            chosen_scene_metas = []
+            for meta in self.metas:
+                if chosen_scene == meta[0].split("_")[0]:
+                    chosen_scene_metas.append(meta)
 
-        #     self.metas = chosen_scene_metas
+            self.metas = chosen_scene_metas
 
     def build_remap(self, allview_ids: list[int]):
         self.remap = np.zeros(np.max(allview_ids) + 1).astype('int')

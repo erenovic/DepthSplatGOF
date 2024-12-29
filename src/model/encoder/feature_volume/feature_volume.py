@@ -59,7 +59,7 @@ class FeatureVolume(nn.Module):
         self.minimum_visible_views = cfg.num_minimum_visible_views
 
         self.transformation_scale = nn.Parameter(
-            torch.tensor(cfg.transformation_scale), requires_grad=False
+            torch.tensor(cfg.transformation_scale), requires_grad=True
         )
 
         self.compress_layer = ConvBnReLU(
@@ -157,7 +157,7 @@ class FeatureVolume(nn.Module):
         # directly use sparse tensor to avoid point2voxel operations
         sparse_feat = SparseConvTensor(
             features=costvar_mean, 
-            indices=_up_coords.type(torch.int32), 
+            indices=_up_coords.int(), 
             spatial_shape=list(self.vol_dims), 
             batch_size=bs
         )
@@ -295,29 +295,32 @@ class FeatureVolume(nn.Module):
     ) -> tuple[Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts 1"], Float[Tensor, "b n_pts c"]]:
         sdf_values, features, _ = self.get_sdf_from_feature_volume(positions)
         opacities = torch.exp(
-            - self.transformation_scale * (sdf_values** 2)
+            - self.transformation_scale * (sdf_values ** 2)
         )
         return opacities, sdf_values, features
 
     def get_gradients(
         self,
         positions: Float[Tensor, "b 1 1 n_pts 3"],
-        volume_features: Float[Tensor, "b n_pts c"]
     ) -> Float[Tensor, "b n_pts 3"]:
         B = self.feature_volume.shape[0]
         N_PTS = positions.shape[-2]
 
-        clamped_positions = positions.clamp(-1, 1)
+        positions.requires_grad_(True)
 
-        B, N_PTS, C = volume_features.shape
+        # B, N_PTS, C = volume_features.shape
 
-        sdf_gradients = self.sdf_network.gradient(
-            clamped_positions.reshape(-1, 3),
-            volume_features.reshape(-1, C)
-        )
+        sdf_values = self.get_sdf_from_feature_volume(positions)[0]
+        d_output = torch.ones_like(sdf_values, requires_grad=False, device=sdf_values.device)
 
-        gradients = sdf_gradients.view(B, N_PTS, 3)
-        return gradients
+        gradients = torch.autograd.grad(
+            outputs=sdf_values,
+            inputs=positions,
+            grad_outputs=d_output,
+            create_graph=True,
+            retain_graph=True,
+            only_inputs=True)[0]
+        return gradients.view(B, N_PTS, 3)
 
 
 # - checked for correctness

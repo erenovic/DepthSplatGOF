@@ -191,7 +191,7 @@ class LossSDFRegularization(
         # 4. Apply eikonal loss
         sampled_gradients = feature_volume.get_gradients(
             positions=rearrange(sampled_points, "b v r s xyz -> b () () (v r s) xyz"), 
-            volume_features=sampled_volume_features
+            # volume_features=sampled_volume_features
         )
         eikonal_loss_sampled = torch.mean(
             (torch.linalg.norm(sampled_gradients, ord=2, dim=-1) - 1.0) ** 2

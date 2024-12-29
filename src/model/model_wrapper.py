@@ -1751,12 +1751,8 @@ class ModelWrapper(LightningModule):
                 elif "depth_predictor" not in name:
                     params.append(param)
                 else:
-                    if ("regressor" in name) or ("upsampler" in name):
-                        # params.append(param)
-                        param.requires_grad = False
-                    else:
-                        param.requires_grad = False
-
+                    param.requires_grad = False
+                    
             optimizer = torch.optim.AdamW(
                 [
                     {"params": params, "lr": self.optimizer_cfg.lr},

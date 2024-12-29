@@ -5,6 +5,7 @@ import torch
 from einops import rearrange, repeat
 from torch import nn
 import torch.nn.functional as F
+from torch import autocast
 
 from src.dataset.camera_datasets.camera import Camera
 from src.dataset.shims.patch_shim import apply_patch_shim
@@ -19,6 +20,7 @@ from src.model.encoder.unimatch.mv_unimatch import MultiViewUniMatch, set_num_vi
 from src.model.encoder.unimatch.ldm_unet.unet import UNetModel
 from src.model.encoder.unimatch.feature_upsampler import ResizeConvFeatureUpsampler
 from src.model.encoder.feature_volume.feature_volume import FeatureVolume, FeatureVolumeCfg
+from src.model.encoder.feature_extractor import FeatureExtractor
 
 
 @dataclass
@@ -88,6 +90,17 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         super().__init__(cfg)
 
         self.min_opacity_for_pruning = cfg.min_opacity_for_pruning
+
+        # Just MultiViewUniMatch upto feature extraction without plane sweeping
+        self.feature_extractor = FeatureExtractor(
+            num_scales=cfg.num_scales,
+            upsample_factor=cfg.upsample_factor,
+            lowest_feature_resolution=cfg.lowest_feature_resolution,
+            vit_type=cfg.monodepth_vit_type,
+            unet_channels=cfg.depth_unet_channels,
+            grid_sample_disable_cudnn=cfg.grid_sample_disable_cudnn,
+            num_depth_candidates=cfg.num_depth_candidates,
+        )
 
         self.depth_predictor = MultiViewUniMatch(
             num_scales=cfg.num_scales,
@@ -275,11 +288,17 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
         # update the num_views in unet attention, useful for random input views
         set_num_views(self.gaussian_regressor, v)
 
+        feature_results_dict = self.feature_extractor(
+            context["image"],
+            attn_splits_list=[2],
+            nn_matrix=cameras_dist_index,
+        )
+
         # features [BV, C, H, W]
         features = self.feature_upsampler(
-            results_dict["features_cnn"],
-            results_dict["features_mv"],
-            results_dict["features_mono"],
+            feature_results_dict["features_cnn"],
+            feature_results_dict["features_mv"],
+            feature_results_dict["features_mono"],
         )
 
         # match prob from softmax
@@ -312,13 +331,15 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         out = torch.cat(concat, dim=1)
 
-        volume_mask, up_coords = self.feature_volume.construct_3d_volume(
-            features2D=out, 
-            cost_volume=results_dict["cost_volume"],
-            intrinsics=context["intrinsics"],
-            extrinsics=context["extrinsics"],
-            img_shape=(h, w),
-        )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
+        with autocast("cuda", dtype=torch.bfloat16):
+            volume_mask, up_coords = self.feature_volume.construct_3d_volume(
+                features2D=out, 
+                cost_volume=results_dict["cost_volume"],
+                intrinsics=context["intrinsics"],
+                extrinsics=context["extrinsics"],
+                img_shape=(h, w),
+            )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
+        
 
         gaussians = self.gaussian_head(out)  # [BV, C, H, W]
         gaussians = rearrange(gaussians, "(b v) c h w -> b v c h w", b=b, v=v)

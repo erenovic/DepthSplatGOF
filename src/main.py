@@ -203,6 +203,14 @@ def train(cfg_dict: DictConfig):
                 )
             )
 
+            strict_load = False
+            model_wrapper.encoder.feature_extractor.load_state_dict(pretrained_model, strict=strict_load)
+            print(
+                cyan(
+                    f"Loaded pretrained feature extractor: {cfg.checkpointing.pretrained_depth}"
+                )
+            )
+
         # load pretrained mvdepth
         if cfg.checkpointing.pretrained_mvdepth is not None:
             pretrained_model = torch.load(cfg.checkpointing.pretrained_mvdepth, map_location='cpu')['model']
@@ -211,6 +219,14 @@ def train(cfg_dict: DictConfig):
             print(
                 cyan(
                     f"Loaded pretrained mvdepth: {cfg.checkpointing.pretrained_mvdepth}"
+                )
+            )
+
+            strict_load = False
+            model_wrapper.encoder.feature_extractor.load_state_dict(pretrained_model, strict=strict_load)
+            print(
+                cyan(
+                    f"Loaded pretrained feature extractor: {cfg.checkpointing.pretrained_depth}"
                 )
             )
 
@@ -236,6 +252,14 @@ def train(cfg_dict: DictConfig):
             print(
                 cyan(
                     f"Loaded pretrained depth: {cfg.checkpointing.pretrained_depth}"
+                )
+            )
+
+            strict_load = False
+            model_wrapper.encoder.feature_extractor.load_state_dict(pretrained_model, strict=strict_load)
+            print(
+                cyan(
+                    f"Loaded pretrained feature extractor: {cfg.checkpointing.pretrained_depth}"
                 )
             )
 

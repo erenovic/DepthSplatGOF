@@ -122,10 +122,11 @@ class CameraDatasetDTUTest(CameraDataset):
 
             # Transform from world system to reference view system
             ref_view_idx = 0
-            c2w_ref_view = unscaled_extrinsics[ref_view_idx]
+            # c2w_ref_view = unscaled_extrinsics[ref_view_idx]
+            c2w_ref_view = torch.eye(4, device=unscaled_extrinsics.device)
             # w2c_inv_ref_view = torch.inverse(w2c_ref_view)
             w2c_unscaled = torch.inverse(unscaled_extrinsics)
-            w2c_unscaled = einsum(w2c_unscaled, c2w_ref_view, "v i j, j k -> v i k")                
+            # w2c_unscaled = einsum(w2c_unscaled, c2w_ref_view, "v i j, j k -> v i k")                
             unscaled_extrinsics = torch.inverse(w2c_unscaled)
 
             image_paths = sorted((scene_path / "image").glob("*.png"))

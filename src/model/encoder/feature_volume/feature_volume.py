@@ -59,7 +59,7 @@ class FeatureVolume(nn.Module):
         self.minimum_visible_views = cfg.num_minimum_visible_views
 
         self.transformation_scale = nn.Parameter(
-            torch.tensor(cfg.transformation_scale), requires_grad=True
+            torch.tensor(cfg.transformation_scale), requires_grad=False
         )
 
         self.compress_layer = ConvBnReLU(

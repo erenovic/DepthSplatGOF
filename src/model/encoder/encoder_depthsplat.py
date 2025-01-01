@@ -5,7 +5,6 @@ import torch
 from einops import rearrange, repeat
 from torch import nn
 import torch.nn.functional as F
-from torch import autocast
 
 from src.dataset.camera_datasets.camera import Camera
 from src.dataset.shims.patch_shim import apply_patch_shim
@@ -331,14 +330,13 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
 
         out = torch.cat(concat, dim=1)
 
-        with autocast("cuda", dtype=torch.bfloat16):
-            volume_mask, up_coords = self.feature_volume.construct_3d_volume(
-                features2D=out, 
-                cost_volume=results_dict["cost_volume"],
-                intrinsics=context["intrinsics"],
-                extrinsics=context["extrinsics"],
-                img_shape=(h, w),
-            )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
+        volume_mask, up_coords = self.feature_volume.construct_3d_volume(
+            features2D=out, 
+            cost_volume=results_dict["cost_volume"],
+            intrinsics=context["intrinsics"],
+            extrinsics=context["extrinsics"],
+            img_shape=(h, w),
+        )   # [B, C, VOL_DIM, VOL_DIM, VOL_DIM]
         
 
         gaussians = self.gaussian_head(out)  # [BV, C, H, W]

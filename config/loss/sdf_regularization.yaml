@@ -12,5 +12,5 @@ sdf_regularization:
   has_weight_schedule: false
   truncation_threshold: 0.02
   tau: 10.0
-  n_rays: 1024
+  n_rays: 4096
   n_samples_per_ray: 128

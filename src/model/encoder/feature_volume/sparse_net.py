@@ -14,7 +14,7 @@ class ConvBnReLU(nn.Module):
         self.bn = norm_act(out_channels)
 
     def forward(self, x):
-        return self.bn(self.conv(x).float())
+        return self.bn(self.conv(x))
 
 
 class BasicSparseConvolutionBlock(nn.Module):

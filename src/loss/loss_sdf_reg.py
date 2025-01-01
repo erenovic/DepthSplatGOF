@@ -173,10 +173,10 @@ class LossSDFRegularization(
             rearrange(pts_random, "b r xyz -> b () () r xyz")
         )
 
-        print(
-            f"Near surface samples: {near_surface_mask.sum().item()}, "
-            f"Far surface samples: {(~near_surface_mask).sum().item()}"
-        )
+        # print(
+        #     f"Near surface samples: {near_surface_mask.sum().item()}, "
+        #     f"Far surface samples: {(~near_surface_mask).sum().item()}"
+        # )
 
         # 3. Apply sparseness loss from SparseNeuS (all points are estimated as surface otherwise)
         sparse_loss = torch.mean(torch.exp(-self.cfg.tau * sdf_random.abs()))
@@ -187,6 +187,7 @@ class LossSDFRegularization(
             f"Far surface loss: {far_surface_loss:.3f}, "
             f"Random sdf loss: {sparse_loss:.3f}"
         )
+        print(f"--> Transformation scale: {feature_volume.transformation_scale.item():.3f}")
 
         # 4. Apply eikonal loss
         sampled_gradients = feature_volume.get_gradients(

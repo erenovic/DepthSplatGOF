@@ -73,6 +73,7 @@ class OptimizerCfg:
     lr_monodepth: float
     lr_feature_volume: float
     lr_transformation_scale: float
+    lr_sdf_network: float
     weight_decay: float
     disable_depth_predictor_optimization: bool
 
@@ -588,23 +589,33 @@ class ModelWrapper(LightningModule):
         self.total_loss = total_loss
         return total_loss
 
-    # def on_after_backward(self) -> None:
-    
-    #     if self.encoder.feature_volume.feature_volume.grad is not None and self.global_step % 10 == 0:
-    #         print(self.encoder.feature_volume.compress_layer.conv.weight.grad.sum())
-    #         print(self.encoder.feature_volume.sparse_costreg_net.conv0.conv.weight.grad.sum())
-    #         print(self.encoder.feature_volume.feature_volume.grad.sum())
-    #         breakpoint()
+    def on_after_backward(self) -> None:
+        
+        if self.global_step % 1000 != 1: return
 
-        # print([name for name, param in self.encoder.feature_volume.named_parameters()])
-        # breakpoint()
-        # valid_gradients = True
-        # invalid_grads = []
-        # for name, param in self.named_parameters():
-        #     if param.grad is not None:
-        #         valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
-        #         if not valid_gradients:
-        #             print(name)
+        layer_summary = []
+        valid_gradients = True
+        for name, param in self.named_parameters():
+            if param.grad is not None:
+                valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
+                if not valid_gradients: print(f"Invalid gradient found in {name}")
+
+                grad_mean = param.grad.abs().mean()
+                grad_max = param.grad.abs().max()
+                grad_min = param.grad.abs().min()
+                layer_summary.append((name, grad_min, grad_mean, grad_max))
+                
+                # Log gradients to logger
+                # self.log(f"grad/{name}/mean", grad_mean, on_step=True, on_epoch=False)
+                # self.log(f"grad/{name}/max", grad_max, on_step=True, on_epoch=False)
+                # self.log(f"grad/{name}/min", grad_min, on_step=True, on_epoch=False)
+                # print(f"{name}: mean={grad_mean:.6e}, max={grad_max:.6e}, min={grad_min:.6e}")
+
+        layer_summary.sort(key=lambda x: x[0], reverse=True)
+
+        # Sort by mean gradient for better visualization
+        for name, grad_min, grad_mean, grad_max in layer_summary:
+            print(f"{name}: min={grad_min:.6e}, mean={grad_mean:.6e}, max={grad_max:.6e}")
 
         # if not valid_gradients:
         #     print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
@@ -1346,8 +1357,8 @@ class ModelWrapper(LightningModule):
         time_skip_steps_dict = {"encoder": 0, "decoder": 0}
 
         for batch_idx, batch in tqdm(enumerate(full_testsets), total=1):
-            if batch_idx >= 1.0:
-                break
+            # if batch_idx >= 1.0:
+            #     break
             print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
 
             batch = self.data_shim(batch)
@@ -1426,6 +1437,8 @@ class ModelWrapper(LightningModule):
                 step=self.global_step,
                 caption=batch["scene"]
             )
+
+        breakpoint()
 
     @rank_zero_only
     def run_full_test_sets_eval(self) -> None:
@@ -1740,12 +1753,16 @@ class ModelWrapper(LightningModule):
             params = []
             feature_volume_params = []
             transformation_scale_params = []
+            sdf_network_params = []
             feat_vol_lr = self.optimizer_cfg.lr_feature_volume
+            sdf_network_lr = self.optimizer_cfg.lr_sdf_network
             trans_scale_lr = self.optimizer_cfg.lr_transformation_scale
 
             for name, param in self.named_parameters():
                 if "feature_volume.transformation_scale" in name:
                     transformation_scale_params.append(param)
+                elif "feature_volume.sdf_network" in name:
+                    sdf_network_params.append(param)
                 elif "feature_volume" in name:
                     feature_volume_params.append(param)
                 elif "depth_predictor" not in name:
@@ -1758,6 +1775,7 @@ class ModelWrapper(LightningModule):
                     {"params": params, "lr": self.optimizer_cfg.lr},
                     {"params": feature_volume_params, "lr": feat_vol_lr},
                     {"params": transformation_scale_params, "lr": trans_scale_lr},
+                    {"params": sdf_network_params, "lr": sdf_network_lr},
                 ],
                 weight_decay=self.optimizer_cfg.weight_decay,
             )

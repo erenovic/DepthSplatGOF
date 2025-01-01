@@ -43,6 +43,7 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=dtu \
     model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
+    model.encoder.feature_volume.sdf_activation=identity \
     meshing.model_path=$CHECKPOINT_PATH \
     meshing.export_gaussians=true \
     meshing.extract_all_meshes=true \

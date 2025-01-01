@@ -41,13 +41,16 @@ data_loader:
 optimizer:
   lr: 2.e-4
   lr_monodepth: 2.e-6
+  lr_feature_volume: 2.e-3
+  lr_sdf_network: 1.e-5
+  lr_transformation_scale: 5.e-3
   warm_up_steps: 2000
   weight_decay: 0.01
   disable_depth_predictor_optimization: false
 
 checkpointing:
   load: null
-  every_n_train_steps: 1000
+  every_n_train_steps: 5000
   save_top_k: 5
   pretrained_model: null
   pretrained_monodepth: null

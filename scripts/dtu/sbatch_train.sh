@@ -2,7 +2,7 @@
 
 ### e.g. request 4 nodes with 1 gpu each, totally 4 gpus (WORLD_SIZE==4)
 ### Note: --gres=gpu:x should equal to ntasks-per-node
-#SBATCH --job-name=trainjob_scratch
+#SBATCH --job-name=softplus
 #SBATCH --nodes=1               # should match with trainer.num_nodes
 #SBATCH --ntasks-per-node=1
 #SBATCH --gpus=rtx_4090:1
@@ -11,7 +11,7 @@
 #SBATCH --mem-per-cpu=5g
 #SBATCH --gres=gpumem:24g        # gpu per node
 ##SBATCH --constraint=rtx_4090
-#SBATCH --time=24:00:00
+#SBATCH --time=72:00:00
 
 #SBATCH --output=./slurm_files/%x-%j.out
 #SBATCH --error=./slurm_files/%x-%j.err
@@ -48,13 +48,16 @@ nvcc --version
 srun --gpus=1 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=1 \
     python -m src.main +experiment=dtu \
         data_loader.train.batch_size=1 \
+        data_loader.train.num_workers=0 \
+        data_loader.val.num_workers=0 \
+        data_loader.test.num_workers=0 \
         dataset.name=dtu \
         dataset.test_chunk_interval=80 \
         dataset.view_sampler.num_context_views=3 \
         dataset.view_sampler.num_target_views=1 \
         dataset.image_shape=[352,352] \
         trainer.max_steps=300000 \
-        trainer.val_check_interval=1000 \
+        trainer.val_check_interval=2000 \
         train.eval_model_every_n_val=2 \
         train.no_log_projections=true \
         model.encoder.upsample_factor=8 \
@@ -64,15 +67,12 @@ srun --gpus=1 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=1 \
         model.encoder.return_depth=true \
         model.encoder.supervise_intermediate_depth=false \
         checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
-        optimizer.disable_depth_predictor_optimization=false \
-        loss=[depth_loss,mse,lpips,sdf_regularization,depth_normal_consistency,depth_distortion] \
+        optimizer.disable_depth_predictor_optimization=true \
+        loss=[mse,lpips,depth_loss,sdf_regularization,depth_normal_consistency] \
         loss.depth_normal_consistency.apply_after_step=20000 \
-        loss.depth_distortion.apply_after_step=10000 \
-        loss.sdf_regularization.apply_after_step=15000 \
-        model.encoder.costvolume_nearest_n_views=2 \
-        model.encoder.multiview_trans_nearest_n_views=2 \
         wandb.project=depthsplat_dtu_scan4 \
-        wandb.name=front_4_eik_0.001
+        wandb.name=volume_depthsplat_softplus_sdf \
+        model.encoder.feature_volume.sdf_activation=softplus
         # model.encoder.multiview_trans_attn_split=8 \
         # loss.depth_normal_consistency.apply_after_step=0 \
         

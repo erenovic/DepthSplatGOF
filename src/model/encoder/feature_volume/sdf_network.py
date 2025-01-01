@@ -81,9 +81,14 @@ class LatentSDFLayer(nn.Module):
 
         if activation == 'softplus':
             self.activation = nn.Softplus(beta=100)
-        else:
+        elif activation == 'relu':
             assert activation == 'relu'
             self.activation = nn.ReLU()
+        elif activation == 'identity':
+            # Identity
+            self.activation = lambda x: x
+        else:
+            raise ValueError("Unknown activation function")
 
     def forward(
         self, 

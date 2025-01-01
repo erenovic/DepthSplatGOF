@@ -153,7 +153,7 @@ class CameraDatasetDTUTest(CameraDataset):
             unnormalized_intrinsics, extrinsics, near_fars, _ = self.scale_camera_parameters(
                 intrinsics=intrinsics, extrinsics=w2c_unscaled, depths=None,
                 scale_matrix=scale_matrix, scale_factor=scale_factor
-            )
+            ) # c2w
             
             # Normalize the intrinsics
             intrinsics = unnormalized_intrinsics.clone()

@@ -589,44 +589,44 @@ class ModelWrapper(LightningModule):
         self.total_loss = total_loss
         return total_loss
 
-    def on_after_backward(self) -> None:
+    # def on_after_backward(self) -> None:
         
-        if self.global_step % 1000 != 1: return
+    #     if self.global_step % 1000 != 1: return
 
-        layer_summary = []
-        valid_gradients = True
-        for name, param in self.named_parameters():
-            if param.grad is not None:
-                valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
-                if not valid_gradients: print(f"Invalid gradient found in {name}")
+    #     layer_summary = []
+    #     valid_gradients = True
+    #     for name, param in self.named_parameters():
+    #         if param.grad is not None:
+    #             valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
+    #             if not valid_gradients: print(f"Invalid gradient found in {name}")
 
-                grad_mean = param.grad.abs().mean()
-                grad_max = param.grad.abs().max()
-                grad_min = param.grad.abs().min()
-                layer_summary.append((name, grad_min, grad_mean, grad_max))
+    #             grad_mean = param.grad.abs().mean()
+    #             grad_max = param.grad.abs().max()
+    #             grad_min = param.grad.abs().min()
+    #             layer_summary.append((name, grad_min, grad_mean, grad_max))
                 
-                # Log gradients to logger
-                # self.log(f"grad/{name}/mean", grad_mean, on_step=True, on_epoch=False)
-                # self.log(f"grad/{name}/max", grad_max, on_step=True, on_epoch=False)
-                # self.log(f"grad/{name}/min", grad_min, on_step=True, on_epoch=False)
-                # print(f"{name}: mean={grad_mean:.6e}, max={grad_max:.6e}, min={grad_min:.6e}")
+    #             # Log gradients to logger
+    #             # self.log(f"grad/{name}/mean", grad_mean, on_step=True, on_epoch=False)
+    #             # self.log(f"grad/{name}/max", grad_max, on_step=True, on_epoch=False)
+    #             # self.log(f"grad/{name}/min", grad_min, on_step=True, on_epoch=False)
+    #             # print(f"{name}: mean={grad_mean:.6e}, max={grad_max:.6e}, min={grad_min:.6e}")
 
-        layer_summary.sort(key=lambda x: x[0], reverse=True)
+    #     layer_summary.sort(key=lambda x: x[0], reverse=True)
 
-        # Sort by mean gradient for better visualization
-        for name, grad_min, grad_mean, grad_max in layer_summary:
-            print(f"{name}: min={grad_min:.6e}, mean={grad_mean:.6e}, max={grad_max:.6e}")
+    #     # Sort by mean gradient for better visualization
+    #     for name, grad_min, grad_mean, grad_max in layer_summary:
+    #         print(f"{name}: min={grad_min:.6e}, mean={grad_mean:.6e}, max={grad_max:.6e}")
 
-        # if not valid_gradients:
-        #     print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
-        #     # Access logger and print all separate losses)
-        #     print(self._trainer._results["training_step.loss/mse"])
-        #     print(self._trainer._results["training_step.loss/lpips"])
-        #     # print(self._trainer._results["training_step.loss/depth_distortion"])
-        #     print(self._trainer._results["training_step.loss/depth_normal_consistency"])
-        #     # print(self._trainer._results["training_step.loss/smoothness"])
+    #     # if not valid_gradients:
+    #     #     print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
+    #     #     # Access logger and print all separate losses)
+    #     #     print(self._trainer._results["training_step.loss/mse"])
+    #     #     print(self._trainer._results["training_step.loss/lpips"])
+    #     #     # print(self._trainer._results["training_step.loss/depth_distortion"])
+    #     #     print(self._trainer._results["training_step.loss/depth_normal_consistency"])
+    #     #     # print(self._trainer._results["training_step.loss/smoothness"])
 
-        #     self.zero_grad()
+    #     #     self.zero_grad()
 
     def test_step(self, batch, batch_idx):
         batch: BatchedExample = self.data_shim(batch)
@@ -1357,8 +1357,8 @@ class ModelWrapper(LightningModule):
         time_skip_steps_dict = {"encoder": 0, "decoder": 0}
 
         for batch_idx, batch in tqdm(enumerate(full_testsets), total=1):
-            # if batch_idx >= 1.0:
-            #     break
+            if batch_idx >= 1.0:
+                break
             print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
 
             batch = self.data_shim(batch)
@@ -1437,8 +1437,6 @@ class ModelWrapper(LightningModule):
                 step=self.global_step,
                 caption=batch["scene"]
             )
-
-        breakpoint()
 
     @rank_zero_only
     def run_full_test_sets_eval(self) -> None:

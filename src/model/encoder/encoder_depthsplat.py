@@ -300,6 +300,13 @@ class EncoderDepthSplat(Encoder[EncoderDepthSplatCfg]):
             feature_results_dict["features_mono"],
         )
 
+        # # features [BV, C, H, W]
+        # features = self.feature_upsampler(
+        #     results_dict["features_cnn"],
+        #     results_dict["features_mv"],
+        #     results_dict["features_mono"],
+        # )
+
         # match prob from softmax
         # [BV, D, H, W] in feature resolution
         match_prob = results_dict['match_probs'][-1]

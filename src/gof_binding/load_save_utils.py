@@ -34,7 +34,7 @@ def load_model(
             for k, v in checkpoint["state_dict"].items() if k.startswith("encoder.")
         }
 
-        enc_load_result = encoder.load_state_dict(encoder_weights, strict=False)
+        enc_load_result = encoder.load_state_dict(encoder_weights, strict=True)
     
     elif "model" in checkpoint:
         depth_predictor_weights = checkpoint["model"]

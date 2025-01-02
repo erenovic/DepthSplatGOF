@@ -111,7 +111,7 @@ class LossSDFRegularization(
 
         depth_samples = torch.normal(
             mean=sampled_pred_depths.unsqueeze(-1).repeat(1, 1, 1, n_importance_samples_per_ray),
-            std=0.05
+            std=0.15
         )   # Shape: (B, V, N, S)
 
         # Sample points in the range [0, 1] linearly and repeat to match the shape
@@ -126,7 +126,7 @@ class LossSDFRegularization(
         far = batch["context"]["far"][..., None, None]
         uniform_depth_samples = near + uniform_depth_samples * (far - near)
         perturb = torch.normal(
-            mean=0.0, std=1.0, size=(B, V, n_rays, n_uniform_samples_per_ray), device=predicted_depths.device
+            mean=0.0, std=2.0, size=(B, V, n_rays, n_uniform_samples_per_ray), device=predicted_depths.device
         )
         uniform_depth_samples = uniform_depth_samples + perturb * (far - near) / (2 * n_uniform_samples_per_ray)
 
@@ -173,10 +173,10 @@ class LossSDFRegularization(
             rearrange(pts_random, "b r xyz -> b () () r xyz")
         )
 
-        # print(
-        #     f"Near surface samples: {near_surface_mask.sum().item()}, "
-        #     f"Far surface samples: {(~near_surface_mask).sum().item()}"
-        # )
+        print(
+            f"Near surface samples: {near_surface_mask.sum().item()}, "
+            f"Far surface samples: {far_surface_mask_front.sum().item()}"
+        )
 
         # 3. Apply sparseness loss from SparseNeuS (all points are estimated as surface otherwise)
         sparse_loss = torch.mean(torch.exp(-self.cfg.tau * sdf_random.abs()))

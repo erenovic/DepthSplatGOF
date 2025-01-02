@@ -36,7 +36,7 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh_sdf +experiment=dtu \
     dataset.scene_ids=[] \
     dataset.name=camera_dtu \
     dataset.test_chunk_interval=1 \
-    dataset.image_shape=[352,352] \
+    dataset.image_shape=[608,800] \
     dataset/view_sampler=evaluation \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
     dataset.view_sampler.index_path=$MESH_INDEX_PATH \
@@ -45,6 +45,10 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh_sdf +experiment=dtu \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
     model.encoder.feature_volume.sdf_activation=softplus \
+    model.encoder.feature_volume.vol_dims=[128,128,128] \
+    model.encoder.feature_volume.voxel_size=0.01574803149 \
+    model.encoder.costvolume_nearest_n_views=2 \
+    model.encoder.multiview_trans_nearest_n_views=2 \
     meshing.model_path=$CHECKPOINT_PATH \
     meshing.export_gaussians=true \
     meshing.extract_all_meshes=true \

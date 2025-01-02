@@ -158,10 +158,10 @@ class DatasetDTU(IterableDataset):
             if self.stage in ["test", "mesh_gof", "mesh_tsdf", "mesh_sdf"]: 
                 ref_view = 23
             
-            # ref_view_idx = all_ids.index(ref_view)
-            # w2c_ref_view = unscaled_extrinsics[ref_view_idx]
-            # w2c_inv_ref_view = torch.inverse(w2c_ref_view)
-            w2c_inv_ref_view = torch.eye(4)
+            ref_view_idx = all_ids.index(ref_view)
+            w2c_ref_view = unscaled_extrinsics[ref_view_idx]
+            w2c_inv_ref_view = torch.inverse(w2c_ref_view)
+            # w2c_inv_ref_view = torch.eye(4)
             unscaled_extrinsics = einsum(unscaled_extrinsics, w2c_inv_ref_view, "v i j, j k -> v i k")                
         
             # Load the images.
@@ -276,6 +276,7 @@ class DatasetDTU(IterableDataset):
         images = self.convert_images(image_paths)
         return images
     
+    @classmethod
     def read_cam_file(cls, filename):
         """
         Load camera file e.g., 00000000_cam.txt

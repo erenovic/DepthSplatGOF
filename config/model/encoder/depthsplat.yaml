@@ -31,7 +31,7 @@ feature_volume:
   sdf_network_d_hidden: 64
   sdf_network_n_layers: 4
   sdf_activation: softplus
-  sdf_network_geometric_init: true
+  sdf_network_geometric_init: false
 
 gaussian_adapter:
   gaussian_scale_min: 0.5

@@ -103,7 +103,8 @@ class LossSDFRegularization(
 
         # Sample depth values as a Gaussian distribution around the predicted depth
         # pred_depth = prediction.depth[:, :V]   # Shape: (B, V, H, W)
-        pred_depth = predicted_depths.detach()
+        # pred_depth = predicted_depths.detach()
+        pred_depth = batch["context"]["depth"].detach()
 
         sampled_pred_depths = torch.gather(
             pred_depth.view(B, V, -1), dim=-1, index=shuffled_indices
@@ -189,16 +190,16 @@ class LossSDFRegularization(
         )
         print(f"--> Transformation scale: {feature_volume.transformation_scale.item():.3f}")
 
-        # # 4. Apply eikonal loss
-        # sampled_gradients = feature_volume.get_gradients(
-        #     positions=rearrange(sampled_points, "b v r s xyz -> b () () (v r s) xyz"), 
-        #     # volume_features=sampled_volume_features
-        # )
-        # eikonal_loss_sampled = torch.mean(
-        #     (torch.linalg.norm(sampled_gradients, ord=2, dim=-1) - 1.0) ** 2
-        # )
-        # eikonal_loss = eikonal_loss_sampled
-        eikonal_loss = 0.0
+        # 4. Apply eikonal loss
+        sampled_gradients = feature_volume.get_gradients(
+            positions=rearrange(sampled_points, "b v r s xyz -> b () () (v r s) xyz"), 
+            # volume_features=sampled_volume_features
+        )
+        eikonal_loss_sampled = torch.mean(
+            (torch.linalg.norm(sampled_gradients, ord=2, dim=-1) - 1.0) ** 2
+        )
+        eikonal_loss = eikonal_loss_sampled
+        # eikonal_loss = 0.0
 
         print(
             f"Losses: {(self.cfg.near_surface_weight * near_surface_loss):.3f}, "

@@ -45,10 +45,6 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh_sdf +experiment=dtu \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
     model.encoder.feature_volume.sdf_activation=softplus \
-    model.encoder.feature_volume.vol_dims=[128,128,128] \
-    model.encoder.feature_volume.voxel_size=0.01574803149 \
-    model.encoder.costvolume_nearest_n_views=2 \
-    model.encoder.multiview_trans_nearest_n_views=2 \
     meshing.model_path=$CHECKPOINT_PATH \
     meshing.export_gaussians=true \
     meshing.extract_all_meshes=true \

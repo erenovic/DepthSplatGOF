@@ -11,7 +11,7 @@
 #SBATCH --mem-per-cpu=5g
 #SBATCH --gres=gpumem:24g        # gpu per node
 ##SBATCH --constraint=rtx_4090
-#SBATCH --time=72:00:00
+#SBATCH --time=96:00:00
 
 #SBATCH --output=./slurm_files/%x-%j.out
 #SBATCH --error=./slurm_files/%x-%j.err
@@ -48,17 +48,14 @@ nvcc --version
 srun --gpus=1 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=1 \
     python -m src.main +experiment=dtu \
         data_loader.train.batch_size=1 \
-        data_loader.train.num_workers=0 \
-        data_loader.val.num_workers=0 \
-        data_loader.test.num_workers=0 \
         dataset.name=dtu \
         dataset.test_chunk_interval=80 \
         dataset.view_sampler.num_context_views=3 \
         dataset.view_sampler.num_target_views=1 \
         dataset.image_shape=[352,352] \
         trainer.max_steps=300000 \
-        trainer.val_check_interval=2000 \
-        train.eval_model_every_n_val=2 \
+        trainer.val_check_interval=5000 \
+        train.eval_model_every_n_val=1 \
         train.no_log_projections=true \
         model.encoder.upsample_factor=8 \
         model.encoder.lowest_feature_resolution=8 \
@@ -68,10 +65,12 @@ srun --gpus=1 --gres=gpumem:24g --cpus-per-task=4 --mem-per-cpu=5g --ntasks=1 \
         model.encoder.supervise_intermediate_depth=false \
         checkpointing.pretrained_depth=pretrained/depthsplat-depth-small-3d79dd5e.pth \
         optimizer.disable_depth_predictor_optimization=true \
-        loss=[mse,lpips,depth_loss,sdf_regularization,depth_normal_consistency] \
-        loss.depth_normal_consistency.apply_after_step=20000 \
+        loss=[mse,lpips,sdf_regularization,depth_normal_consistency,depth_distortion] \
+        loss.depth_normal_consistency.apply_after_step=50000 \
+        loss.sdf_regularization.near_surface_weight=100.0 \
+        loss.depth_distortion.apply_after_step=30000 \
         wandb.project=depthsplat_dtu_scan4 \
-        wandb.name=volume_depthsplat_softplus_sdf \
+        wandb.name=volume_depthsplat_near100 \
         model.encoder.feature_volume.sdf_activation=softplus
         # model.encoder.multiview_trans_attn_split=8 \
         # loss.depth_normal_consistency.apply_after_step=0 \

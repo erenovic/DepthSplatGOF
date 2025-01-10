@@ -377,7 +377,10 @@ class ModelWrapper(LightningModule):
             total_loss = total_loss + loss
 
             # if (batch_idx % self.train_cfg.print_log_every_n_steps == 0) and loss.requires_grad:
-            #     self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
+            # #     # self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
+
+            #     print(loss_fn.name, loss.item())
+            #     breakpoint()
 
         # color loss on intermediate output
         if supervise_intermediate_depth:
@@ -1867,6 +1870,10 @@ class ModelWrapper(LightningModule):
                     self.log(f"grad/{attribute_name}/{loss_name}/mean", torch.abs(grad_attribute).mean())
                     self.log(f"grad/{attribute_name}/{loss_name}/max", torch.abs(grad_attribute).max())
                     self.log(f"grad/{attribute_name}/{loss_name}/min", torch.abs(grad_attribute).min())
+
+                    print(f"grad/{attribute_name}/{loss_name}/mean: {torch.abs(grad_attribute).mean()}")
+                    print(f"grad/{attribute_name}/{loss_name}/max: {torch.abs(grad_attribute).max()}")
+                    print(f"grad/{attribute_name}/{loss_name}/min: {torch.abs(grad_attribute).min()}")
 
 
     # def mesh_step(self, batch, batch_idx):

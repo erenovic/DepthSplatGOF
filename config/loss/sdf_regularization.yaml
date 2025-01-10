@@ -1,6 +1,6 @@
 sdf_regularization:
-  near_surface_weight: 20.0
-  far_surface_weight_multiplier: 1.0
+  near_surface_weight: 50.0
+  far_surface_weight_multiplier: 2.0
   # sparse_weight: 5.0
   # eikonal_weight: 0.1
   # near_surface_weight: 2.0

@@ -250,11 +250,21 @@ def extract_and_save_meshes(cfg_dict: DictConfig):
 
         # reduced_mesh = trimesh.load(mesh_path)
 
-        # Scale the estimated mesh using CameraDatasetDTU.rescale_vertices
-        reduced_mesh.vertices = dataset.rescale_vertices(
-            reduced_mesh.vertices, 
-            ctxt_cameras[0].scale_matrix
-        )
+        # # Scale the estimated mesh using CameraDatasetDTU.rescale_vertices
+        # reduced_mesh.vertices = dataset.rescale_vertices(
+        #     reduced_mesh.vertices, 
+        #     ctxt_cameras[0].scale_matrix
+        # )
+        vertices = reduced_mesh.vertices
+        scale_matrix = ctxt_cameras[0].scale_matrix.detach().cpu().numpy()
+        vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+
+        # Revert the reference frame view
+        transform_matrix = ctxt_cameras[0].trans_matrix.detach().cpu().numpy()
+        vertices_homo = np.concatenate([vertices, np.ones_like(vertices[:, :1])], axis=1)
+        vertices = np.matmul(transform_matrix, vertices_homo[:, :, None])[:, :3, 0]
+
+        reduced_mesh.vertices = vertices
 
         num_faces = np.asarray(reduced_mesh.faces).shape[0]
         num_vertices = np.asarray(reduced_mesh.vertices).shape[0]

@@ -1391,12 +1391,12 @@ class ModelWrapper(LightningModule):
                 coords = up_coords[batch_ind][:, 1:]
                 frustum_mask = frustum_mask[batch_ind]
 
-            plotly_dir = Path(self.logger.save_dir) / "plotly"
-            os.makedirs(plotly_dir, exist_ok=True)
-            plot_visibility_volume(
-                coords, frustum_mask, 
-                path=plotly_dir / f"vis_volume_iter_{self.global_step}.html"
-            )
+            # plotly_dir = Path(self.logger.save_dir) / "plotly"
+            # os.makedirs(plotly_dir, exist_ok=True)
+            # plot_visibility_volume(
+            #     coords, frustum_mask, 
+            #     path=plotly_dir / f"vis_volume_iter_{self.global_step}.html"
+            # )
 
             bound_min = torch.tensor([-1, -1, -1], dtype=torch.float32)
             bound_max = torch.tensor([1, 1, 1], dtype=torch.float32)
@@ -1412,7 +1412,7 @@ class ModelWrapper(LightningModule):
             )
             vertices, triangles = mcubes.marching_cubes(u, threshold)
 
-            plot_sdf_volume(u, path=plotly_dir / f"sdf_volume_iter_{self.global_step}.html")
+            # plot_sdf_volume(u, path=plotly_dir / f"sdf_volume_iter_{self.global_step}.html")
         
             b_max_np = bound_max.detach().cpu().numpy()
             b_min_np = bound_min.detach().cpu().numpy()

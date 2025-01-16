@@ -134,21 +134,32 @@ class LossSDFRegularization(
         depth_samples = torch.cat([depth_samples, uniform_depth_samples], dim=-1)
 
         sampled_points = origins.unsqueeze(-2) + directions.unsqueeze(-2) * depth_samples.unsqueeze(-1)
+
+        mask_depth = (
+            (sampled_pred_depths>=1.e-8) & 
+            (sampled_pred_depths>=batch["context"]['near'][:,:, None]) & 
+            (sampled_pred_depths<=batch["context"]['far'][:,:, None])
+        )
+        sampled_points = sampled_points[mask_depth]
+
+        N_VALID_RAYS, N_PTS, _ = sampled_points.shape
         
         # Surface inside is negative, outside is positive
-        pseudo_gt_sdf = sampled_pred_depths.unsqueeze(-1) - depth_samples
+        pseudo_gt_sdf = sampled_pred_depths[mask_depth].unsqueeze(-1) - depth_samples[mask_depth]
 
-        if sampled_points.shape[0] != feature_volume.feature_volume.shape[0]:
-            # We need to do this in case we are also supervising the intermediate depth
-            feature_volume.feature_volume = feature_volume.feature_volume[:sampled_points.shape[0]]
+        # if sampled_points.shape[0] != feature_volume.feature_volume.shape[0]:
+        #     # We need to do this in case we are also supervising the intermediate depth
+        #     feature_volume.feature_volume = feature_volume.feature_volume[:sampled_points.shape[0]]
 
         # Compute the SDF values at the sampled points
-        sampled_sdf_values, _, sampled_volume_features = feature_volume.get_sdf_from_feature_volume(
-            rearrange(sampled_points, "b v r s xyz -> b () () (v r s) xyz")
+        sampled_sdf_values, _, _ = feature_volume.get_sdf_from_feature_volume(
+            rearrange(sampled_points, "n_rays n_pts xyz -> () () () (n_rays n_pts) xyz")
         )
+
         sampled_sdf_values = rearrange(
-            sampled_sdf_values,
-            "b (v r s) c -> b v r s c", v=V, s=n_samples_per_ray, r=n_rays
+            sampled_sdf_values[0],
+            "(n_rays n_pts) c -> n_rays n_pts c", 
+            n_rays=N_VALID_RAYS, n_pts=N_PTS
         )[..., 0]
 
         # Compute the SDF loss
@@ -174,10 +185,10 @@ class LossSDFRegularization(
             rearrange(pts_random, "b r xyz -> b () () r xyz")
         )
 
-        print(
-            f"Near surface samples: {near_surface_mask.sum().item()}, "
-            f"Far surface samples: {far_surface_mask_front.sum().item()}"
-        )
+        # print(
+        #     f"Near surface samples: {near_surface_mask.sum().item()}, "
+        #     f"Far surface samples: {far_surface_mask_front.sum().item()}"
+        # )
 
         # 3. Apply sparseness loss from SparseNeuS (all points are estimated as surface otherwise)
         sparse_loss = torch.mean(torch.exp(-self.cfg.tau * sdf_random.abs()))
@@ -188,18 +199,18 @@ class LossSDFRegularization(
             f"Far surface loss: {far_surface_loss:.3f}, "
             f"Random sdf loss: {sparse_loss:.3f}"
         )
-        print(f"--> Transformation scale: {feature_volume.transformation_scale.item():.3f}")
+        # print(f"--> Transformation scale: {feature_volume.transformation_scale.item():.3f}")
 
-        # 4. Apply eikonal loss
-        sampled_gradients = feature_volume.get_gradients(
-            positions=rearrange(sampled_points, "b v r s xyz -> b () () (v r s) xyz"), 
-            # volume_features=sampled_volume_features
-        )
-        eikonal_loss_sampled = torch.mean(
-            (torch.linalg.norm(sampled_gradients, ord=2, dim=-1) - 1.0) ** 2
-        )
-        eikonal_loss = eikonal_loss_sampled
-        # eikonal_loss = 0.0
+        # # 4. Apply eikonal loss
+        # sampled_gradients = feature_volume.get_gradients(
+        #     positions=rearrange(sampled_points, "n_rays n_pts xyz -> () () () (n_rays n_pts) xyz"), 
+        #     # volume_features=sampled_volume_features
+        # )
+        # eikonal_loss_sampled = torch.mean(
+        #     (torch.linalg.norm(sampled_gradients, ord=2, dim=-1) - 1.0) ** 2
+        # )
+        # eikonal_loss = eikonal_loss_sampled
+        eikonal_loss = 0.0
 
         print(
             f"Losses: {(self.cfg.near_surface_weight * near_surface_loss):.3f}, "

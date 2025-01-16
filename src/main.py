@@ -126,6 +126,7 @@ def train(cfg_dict: DictConfig):
     if cfg.checkpointing.resume:
         if not os.path.exists(output_dir / 'checkpoints'):
             checkpoint_path = None
+            print(f'No checkpoint found in {output_dir / "checkpoints"}')
         else:
             checkpoint_path = find_latest_ckpt(output_dir / 'checkpoints')
             print(f'resume from {checkpoint_path}')

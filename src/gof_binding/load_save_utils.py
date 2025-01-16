@@ -28,12 +28,19 @@ def load_model(
 
     # Load the encoder weights and remove the prefix "encoder." from the keys.
     checkpoint = torch.load(checkpoint_path, map_location="cuda")
-    encoder_weights = {
-        k.replace("encoder.", ""): v 
-        for k, v in checkpoint["state_dict"].items() if k.startswith("encoder.")
-    }
+    if "state_dict" in checkpoint:
+        encoder_weights = {
+            k.replace("encoder.", ""): v 
+            for k, v in checkpoint["state_dict"].items() if k.startswith("encoder.")
+        }
 
-    enc_load_result = encoder.load_state_dict(encoder_weights, strict=False)
+        enc_load_result = encoder.load_state_dict(encoder_weights, strict=True)
+    
+    elif "model" in checkpoint:
+        depth_predictor_weights = checkpoint["model"]
+        enc_load_result = encoder.depth_predictor.load_state_dict(
+            depth_predictor_weights, strict=True
+        )
 
     print(cyan(f"Loaded weights from {checkpoint_path}. Result: {enc_load_result}"))
 
@@ -41,12 +48,16 @@ def load_model(
         decoder = get_decoder(cfg.model.decoder, cfg.dataset)
         decoder = decoder.cuda().eval()
         
-        decoder_weights = {
-            k.replace("decoder.", ""): v 
-            for k, v in checkpoint["state_dict"].items() if k.startswith("decoder.")
-        }
-        dec_load_result = decoder.load_state_dict(decoder_weights, strict=False)
-        print(cyan(f"Loaded weights from {checkpoint_path}. Result: {dec_load_result}"))
+        if "state_dict" in checkpoint:
+            decoder_weights = {
+                k.replace("decoder.", ""): v 
+                for k, v in checkpoint["state_dict"].items() if k.startswith("decoder.")
+            }
+
+            dec_load_result = decoder.load_state_dict(decoder_weights, strict=False)
+            print(cyan(f"Loaded weights from {checkpoint_path}. Result: {dec_load_result}"))
+        else:
+            print(cyan("No decoder weights found in the checkpoint."))
     
         return {"encoder": encoder, "decoder": decoder}
 

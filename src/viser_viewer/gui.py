@@ -9,7 +9,7 @@ import torch
 
 from src.dataset.colmap_utils.colmap_loader import rotmat2qvec
 from src.model.types import Gaussians
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.viser_viewer.client import ClientThread, ViewerOutput
 from viser import ClientHandle
 
@@ -17,10 +17,9 @@ from viser import ClientHandle
 class ViewerGui:
     def __init__(
         self, 
-        gaussians_path: Path,
-        mesh_path: Path | None, 
+        gaussians: Gaussians,
+        mesh: trimesh.Trimesh | None, 
         cameras: list[Camera],
-        max_sh_degree: int,
         device: torch.device
     ):
         self.rendering_options = list(ViewerOutput.__annotations__.keys())
@@ -35,11 +34,11 @@ class ViewerGui:
             torch.cuda.current_device()
         ).total_memory / (1024 ** 2)
 
-        self.gaussians = Gaussians.load_ply(max_sh_degree, gaussians_path, device)
+        self.gaussians = gaussians
         self.background_color = torch.tensor([0.0, 0.0, 0.0], device=device)
 
-        if mesh_path is not None:
-            self._mesh = trimesh.load(mesh_path)
+        if mesh is not None:
+            self._mesh = mesh
         else:
             print("No mesh provided, creating empty mesh")
             self._mesh = trimesh.Trimesh(vertices=np.zeros((1, 3)), faces=np.zeros((1, 3)))
@@ -190,9 +189,11 @@ class ViewerGui:
 
         for cam in self.cameras:
             img_id = cam.uid
-            wxyz = rotmat2qvec(cam.extrinsics[:3, :3].cpu().numpy())
-            translation = cam.extrinsics[:3, 3].cpu().numpy()
-
+            extr = cam.extrinsics
+            intr = cam.intrinsics
+            wxyz = rotmat2qvec(extr[:3, :3].cpu().numpy())
+            translation = extr[:3, 3].cpu().numpy()
+        
             frame = self.server.scene.add_frame(
                 f"/colmap/frame_{img_id}",
                 wxyz=wxyz,
@@ -203,7 +204,7 @@ class ViewerGui:
             self.frames.append(frame)
 
             H, W = cam.image_height, cam.image_width
-            fy = cam.intrinsics[1, 1].item() * H
+            fy = intr[1, 1].item() * H
             image = cam.original_image.cpu().numpy().transpose(1, 2, 0)
             frustum = self.server.scene.add_camera_frustum(
                 f"/colmap/frame_{img_id}/frustum",

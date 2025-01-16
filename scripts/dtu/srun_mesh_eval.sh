@@ -39,4 +39,5 @@ python -m src.evaluate_mesh +experiment=dtu \
     dataset.name=camera_dtu \
     dataset.roots=[datasets/mvs_training/dtu_chunks] \
     dataset.scene_ids=[] \
-    meshing.mesh_evaluation_cfg.scene_parent_dir=$MESH_SCENE_PARENT_DIR
+    meshing.mesh_evaluation_cfg.scene_parent_dir=$MESH_SCENE_PARENT_DIR \
+    +set_id=$SET_ID

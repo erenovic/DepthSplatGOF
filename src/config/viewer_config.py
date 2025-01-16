@@ -8,6 +8,6 @@ from src.dataset.data_module import DatasetCfg
 
 @dataclass
 class ViewerCfg:
-    ply_dir: Optional[Path]
+    scene_dir: Optional[Path]
     sh_degree: int
     dataset: DatasetCfg

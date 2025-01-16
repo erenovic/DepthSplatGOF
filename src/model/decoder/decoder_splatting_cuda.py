@@ -9,11 +9,11 @@ import torch.nn.functional as F
 
 from ...dataset import DatasetCfg
 from ..types import Gaussians
-from .cuda_splatting import DepthRenderingMode, render_cuda, render_depth_cuda
+from .cuda_splatting import DepthRenderingMode, render_depth_cuda
 from .decoder import Decoder, DecoderOutput
 
 from .gof_render import render
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 
 
 @dataclass
@@ -70,7 +70,7 @@ class DecoderSplattingCUDA(Decoder[DecoderSplattingCUDACfg]):
             image_shape,
             repeat(self.background_color, "c -> (b v) c", b=b, v=v),
             repeat(gaussians.means, "b g xyz -> (b v) g xyz", v=v),
-            repeat(gaussians.covariances, "b g i j -> (b v) g i j", v=v),
+            repeat(gaussians.covariances, "b g i j -> (b v) g i j", v=v) if gaussians.covariances is not None else None,
             repeat(gaussians.scales, "b g xyz -> (b v) g xyz", v=v),
             repeat(gaussians.rotations, "b g xyzw -> (b v) g xyzw", v=v),
             repeat(gaussians.harmonics, "b g c d -> (b v) g c d", v=v),

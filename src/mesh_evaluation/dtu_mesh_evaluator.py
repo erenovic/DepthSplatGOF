@@ -9,49 +9,25 @@ import os
 import json
 import trimesh
 
-from src.dataset.camera_dataset_dtu import CameraDatasetDTU
+from src.dataset.camera_datasets.camera_dataset_dtu import CameraDatasetDTU
 from src.mesh_evaluation.mesh_evaluator import MeshEvaluator
 from src.mesh_evaluation.dtu_eval.dtu_mesh_cleaning_utils import (
     clean_mesh_faces_by_mask, 
     clean_mesh_faces_outside_frustum
 )
-from src.logging import cyan
 
 
 class DTUMeshEvaluator(MeshEvaluator):
-    def __init__(self, cfg, estimation_path: Path, set_idx: int = 0):
-        super().__init__(cfg, estimation_path)
-
-        estimated_mesh: o3d.geometry.TriangleMesh = o3d.io.read_triangle_mesh(
-            str(estimation_path)
-        )
-
-        # NOTE: Temporary solution: Subsample meshes to have fewer faces, required for
-        # mesh cleaning with frustum
-        num_faces = np.asarray(estimated_mesh.triangles).shape[0]
-        # Subsample number of faces to have a similar number of faces to training config
-        SUBSAMPLE_RATIO = (256 * 256) / (9 * 576 * 800)
-        tgt_number_of_triangles = int(num_faces * SUBSAMPLE_RATIO)
-        print(cyan(f"Reducing number of faces from {num_faces} to {tgt_number_of_triangles}"))
-
-        reduced_mesh = estimated_mesh.simplify_quadric_decimation(
-            target_number_of_triangles=tgt_number_of_triangles
-        )
-        # Save reduced_mesh to temp and load back as trimesh
-        tmp_save_path = "/tmp/reduced_mesh.ply"
-        o3d.io.write_triangle_mesh(tmp_save_path, reduced_mesh)
-        self.estimated_mesh: trimesh.Trimesh = trimesh.load(tmp_save_path)
-        print(f"New number of faces: {self.estimated_mesh.faces.shape[0]}")
-
-        # Scale the estimated mesh using CameraDatasetDTU.rescale_vertices
-        self.estimated_mesh.vertices = CameraDatasetDTU.rescale_vertices(
-            self.estimated_mesh.vertices
-        )
+    def __init__(self, cfg, estimation_path: Path, set_idx: str):
+        super().__init__(cfg, save_dir=estimation_path.parent)
+        
+        self.estimated_mesh: trimesh.Trimesh = trimesh.load(estimation_path)
+        print(f"Number of faces: {self.estimated_mesh.faces.shape[0]}")
 
         self.to_tensor = tf.ToTensor()
         self.calibration_dir = Path("datasets/dtu_gof/Calibration/cal18")
         self.stl_dir = Path("datasets/dtu_gof/Points/stl")
-        self.DTU_DIR = Path(f"datasets/DTU_TEST/set{set_idx}")
+        self.DTU_DIR = Path(f"datasets/DTU_TEST/{set_idx}")
 
     def set_stl_pcd(self, stl_path: Path):
 
@@ -128,7 +104,7 @@ class DTUMeshEvaluator(MeshEvaluator):
                 continue
 
             extrinsics, intrinsics = CameraDatasetDTU.convert_poses(sample["cameras"])
-            extrinsics, intrinsics = CameraDatasetDTU.rescale_extrinsics(extrinsics, intrinsics)
+            extrinsics, intrinsics = CameraDatasetDTU.rescale_camera_params(extrinsics, intrinsics)
 
             ctxt_cameras, _, _, _ = CameraDatasetDTU.cam_iterator(
                 intrinsics,
@@ -163,10 +139,11 @@ class DTUMeshEvaluator(MeshEvaluator):
         imgs_idx: list[int],
         extrinsics: torch.Tensor | None,
         intrinsics: torch.Tensor | None,
-        img_shape: tuple[int, int]
+        img_shape: tuple[int, int] | None,
+        is_gof: bool = False
     ) -> Path:
         clean_mesh_path = self.save_dir / "cleaned.ply"
-        final_mesh_path = self.save_dir / "final.ply"
+        final_mesh_path = self.save_dir / "cleaned_final.ply"
 
         mask_dilated_size = 11
 
@@ -186,19 +163,21 @@ class DTUMeshEvaluator(MeshEvaluator):
             new_mesh_file=final_mesh_path,
             scan=scan_id,
             imgs_idx=imgs_idx,
-            mask_dilated_size=mask_dilated_size
+            mask_dilated_size=mask_dilated_size,
+            is_gof=is_gof
         )
 
-        print(cyan(f"Final mesh saved at: {final_mesh_path}"))
-
+        # final_mesh_path = clean_mesh_path
         return final_mesh_path
 
-    def evaluate_mesh(self, mesh_path: Path, scan: str, dataset_dir: Path, vis_out_dir: Path):
+    def evaluate_mesh(self, mesh_path: Path, scan: str, dataset_dir: Path, vis_out_dir: Path, is_gof: bool = False):
+        is_gof_flag = f"--is_gof" if is_gof else ""
         cmd = (
             f"python -m src.mesh_evaluation.dtu_eval.eval "
             f"--data {mesh_path} --scan {scan} "
             f"--mode mesh --dataset_dir {dataset_dir} "
-            f"--vis_out_dir {vis_out_dir}"
+            f"--vis_out_dir {vis_out_dir} "
+            f"{is_gof_flag}"
         )
         print(cmd)
         os.system(cmd)

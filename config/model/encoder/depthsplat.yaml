@@ -13,9 +13,30 @@ num_surfaces: 1
 
 gaussians_per_pixel: 1
 
+feature_volume:
+  # vol_dims: [128, 128, 128]
+  # vol_origin: [-1.0, -1.0, -1.0]
+  # voxel_size: 0.01574803149
+  # vol_dims: [160, 160, 160]
+  # vol_origin: [-1.0, -1.0, -1.0]
+  # voxel_size: 0.01257861635
+  vol_dims: [192, 192, 192]
+  vol_origin: [-1.0, -1.0, -1.0]
+  voxel_size: 0.01047120418
+  num_minimum_visible_views: 1
+  pos_enc_num_freqs: 6
+  sdf_network_bias: 0.5
+  transformation_scale: 10.0
+  sparse_regnet_d_out: 32
+  sdf_network_d_hidden: 64
+  sdf_network_n_layers: 4
+  sdf_activation: softplus
+  sdf_network_geometric_init: false
+
 gaussian_adapter:
   gaussian_scale_min: 0.5
   gaussian_scale_max: 15.0
+  scale_multiplier: 0.1
   sh_degree: 4
 
 d_feature: 128

@@ -53,8 +53,8 @@ class ViewSamplerEvaluation(ViewSampler[ViewSamplerEvaluationCfg]):
     def sample(
         self,
         scene: str,
-        extrinsics: Float[Tensor, "view 4 4"],
-        intrinsics: Float[Tensor, "view 3 3"],
+        extrinsics: Float[Tensor, "view 4 4"] | None,
+        intrinsics: Float[Tensor, "view 3 3"] | None,
         device: torch.device = torch.device("cpu"),
         **kwargs,
     ) -> tuple[ctxt_type, tgt_type] | list[tuple[ctxt_type, tgt_type]]:

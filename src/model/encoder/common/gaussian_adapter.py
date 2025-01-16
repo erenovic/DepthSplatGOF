@@ -25,6 +25,7 @@ class GaussianAdapterCfg:
     gaussian_scale_min: float
     gaussian_scale_max: float
     sh_degree: int
+    scale_multiplier: float
 
 
 class GaussianAdapter(nn.Module):
@@ -57,6 +58,19 @@ class GaussianAdapter(nn.Module):
             "... i j, j -> ... i",
         )
         return xy_multipliers.sum(dim=-1)
+    
+    def get_means(
+        self, 
+        extrinsics: Float[Tensor, "*#batch 4 4"],
+        intrinsics: Float[Tensor, "*#batch 3 3"] | None,
+        coordinates: Float[Tensor, "*#batch 2"],
+        depths: Float[Tensor, "*#batch"],
+    ):
+        # Compute Gaussian means.
+        origins, directions = get_world_rays(coordinates, extrinsics, intrinsics)
+        means = origins + directions * depths[..., None]
+
+        return means
 
     def forward(
         self,
@@ -75,15 +89,19 @@ class GaussianAdapter(nn.Module):
 
         assert input_images is not None
 
-        # scales = torch.clamp(torch.exp(scales - 4), max=self.cfg.gaussian_scale_max)
+        # scales = torch.clamp(
+        #     torch.exp(scales - 4), 
+        #     max=self.cfg.gaussian_scale_max, 
+        #     min=self.cfg.gaussian_scale_min
+        # )
+
         # Map scale features to valid scale range.
         scale_min = self.cfg.gaussian_scale_min
         scale_max = self.cfg.gaussian_scale_max
         scales = scale_min + (scale_max - scale_min) * scales.sigmoid()
         h, w = image_shape
         pixel_size = 1 / torch.tensor((w, h), dtype=torch.float32, device=extrinsics.device)
-        # pixel_size = 1 / torch.tensor((256, 256), dtype=torch.float32, device=extrinsics.device)
-        multiplier = self.get_scale_multiplier(intrinsics, pixel_size)
+        multiplier = self.get_scale_multiplier(intrinsics, pixel_size, multiplier=self.cfg.scale_multiplier)
         scales = scales * depths[..., None] * multiplier[..., None]
 
         # Normalize the quaternion features to yield a valid quaternion.
@@ -130,19 +148,6 @@ class GaussianAdapter(nn.Module):
             scales=scales,
             rotations=w_rotations.broadcast_to((*scales.shape[:-1], 4)),
         )
-
-    def get_scale_multiplier(
-        self,
-        intrinsics: Float[Tensor, "*#batch 3 3"],
-        pixel_size: Float[Tensor, "*#batch 2"],
-        multiplier: float = 0.1,
-    ) -> Float[Tensor, " *batch"]:
-        xy_multipliers = multiplier * einsum(
-            intrinsics[..., :2, :2].inverse(),
-            pixel_size,
-            "... i j, j -> ... i",
-        )
-        return xy_multipliers.sum(dim=-1)
 
     @property
     def d_sh(self) -> int:

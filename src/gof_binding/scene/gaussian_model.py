@@ -25,7 +25,7 @@ from src.gof_binding.utils.general_utils import inverse_sigmoid, get_expon_lr_fu
 from src.gof_binding.utils.general_utils import strip_symmetric, build_scaling_rotation
 from src.gof_binding.scene.appearance_network import AppearanceNetwork
 from src.config.finetuning_config import OptimizationCfg
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 
 
 class BasicPointCloud(NamedTuple):

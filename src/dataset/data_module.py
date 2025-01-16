@@ -128,3 +128,20 @@ class DataModule(LightningDataModule):
             persistent_workers=self.get_persistent(self.data_loader_cfg.test),
             shuffle=False,
         )
+    
+    def predict_dataloader(self, dataset_cfg=None):
+        dataset = get_dataset(
+            self.dataset_cfg if dataset_cfg is None else dataset_cfg,
+            "test",
+            self.step_tracker,
+        )
+        dataset = self.dataset_shim(dataset, "test")
+        return DataLoader(
+            dataset,
+            self.data_loader_cfg.test.batch_size,
+            num_workers=self.data_loader_cfg.test.num_workers,
+            generator=self.get_generator(self.data_loader_cfg.test),
+            worker_init_fn=worker_init_fn,
+            persistent_workers=self.get_persistent(self.data_loader_cfg.test),
+            shuffle=False,
+        )

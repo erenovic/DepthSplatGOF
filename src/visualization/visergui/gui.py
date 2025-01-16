@@ -18,7 +18,7 @@ from src.visualization.visergui.client import ClientThread
 from src.visualization.visergui.panels.render_panel import RenderPanel
 from src.visualization.visergui.panels.transform_panel import TransformPanel
 from src.visualization.visergui.panels.mesh_panel import MeshPanel
-from src.dataset.camera import Camera, patch_shim
+from src.dataset.camera_datasets.camera import Camera, patch_shim
 from src.model.encoder.encoder_depthsplat import EncoderDepthSplat
 from src.model.decoder.decoder_splatting_cuda import DecoderSplattingCUDA
 from torch.utils.data import IterableDataset

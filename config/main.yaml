@@ -41,6 +41,9 @@ data_loader:
 optimizer:
   lr: 2.e-4
   lr_monodepth: 2.e-6
+  lr_feature_volume: 2.e-4
+  lr_sdf_network: 2.e-5
+  lr_transformation_scale: 5.e-3
   warm_up_steps: 2000
   weight_decay: 0.01
   disable_depth_predictor_optimization: false
@@ -68,7 +71,7 @@ train:
   l1_loss: false
   intermediate_loss_weight: 0.9
   no_viz_video: false
-  viz_depth: false
+  viz_depth: true
   forward_depth_only: false
   train_ignore_large_loss: 0.
   no_log_projections: false

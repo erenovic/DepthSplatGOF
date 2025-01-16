@@ -8,7 +8,7 @@ from torchvision import transforms as tf
 from abc import ABC, abstractmethod
 
 from src.dataset.shims.crop_shim import rescale_and_crop
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.dataset.view_sampler import ViewSampler
 from src.dataset.types import Stage
 
@@ -106,3 +106,19 @@ class CameraDataset(IterableDataset, ABC):
         mesh_cam_indices: list[int],
     ) -> tuple[list[Camera], list[Camera], list[Camera], str]:
         pass
+
+    @classmethod
+    def rescale_vertices(cls, vertices):
+        """
+        By default, returns the vertices back. But for some datasets, 
+        the vertices need to be rescaled.
+        """
+        return vertices
+    
+    @classmethod
+    def rescale_camera_params(cls, extrinsics, intrinsics):
+        """
+        By default, returns the extrinsics and intrinsics back. But for some datasets, 
+        the extrinsics and intrinsics need to be rescaled.
+        """
+        return extrinsics, intrinsics

@@ -11,7 +11,7 @@ from einops import rearrange
 import matplotlib.pyplot as plt
 import numpy as np
 
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.dataset.colmap_utils.colmap_loader import fov2focal
 from src.viser_viewer.cam_utils import get_extrinsics
 from src.model.decoder.gof_render import render
@@ -92,7 +92,7 @@ class ClientThread(threading.Thread):
         extrinsics = get_extrinsics(cam.wxyz, cam.position).to(self.viewer.device)
         return intrinsics, extrinsics
         
-    def render_image(self, instrinsics, extrinsics):
+    def render_image(self, instrinsics: torch.Tensor, extrinsics: torch.Tensor):
         
         image = render(
             extrinsics=extrinsics.unsqueeze(0),

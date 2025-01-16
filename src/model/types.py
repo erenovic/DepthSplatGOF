@@ -6,7 +6,7 @@ from jaxtyping import Float, Bool, UInt16
 import torch
 from torch import Tensor
 import numpy as np
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.logging import cyan
 from src.gof_binding.utils.general_utils import inverse_sigmoid
 
@@ -242,7 +242,7 @@ class Gaussians:
     def subsample(self, indices: torch.Tensor) -> "Gaussians":
         return Gaussians(
             means=self.means[:, indices],
-            covariances=self.covariances[:, indices],
+            covariances=self.covariances[:, indices] if self.covariances is not None else None,
             harmonics=self.harmonics[:, indices],
             opacities=self.opacities[:, indices],
             scales=self.scales[:, indices],

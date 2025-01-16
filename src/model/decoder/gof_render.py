@@ -19,7 +19,7 @@ from typing import Dict
 from torch import Tensor
 
 from src.geometry.projection import get_fov, get_projection_matrix
-from src.dataset.camera import Camera
+from src.dataset.camera_datasets.camera import Camera
 from src.model.types import Gaussians
 
 def render(
@@ -233,6 +233,124 @@ def integrate(
     fov_x, fov_y = view.FoVx, view.FoVy
     tan_fov_x = math.tan(0.5 * fov_x)
     tan_fov_y = math.tan(0.5 * fov_y)
+
+    # Set up a tensor for the gradients of the screen-space means.
+    mean_gradients = torch.zeros_like(gaussian_means, requires_grad=True)
+    try:
+        mean_gradients.retain_grad()
+    except Exception:
+        pass
+
+    if subpixel_offset is None:
+        subpixel_offset = torch.zeros((int(image_shape[0]), int(image_shape[1]), 2), dtype=torch.float32, device=gaussian_means.device)
+        
+    raster_settings = GaussianRasterizationSettings(
+        image_height=image_shape[0],
+        image_width=image_shape[1],
+        tanfovx=tan_fov_x,
+        tanfovy=tan_fov_y,
+        near=0.2, far=far,
+        kernel_size=kernel_size,
+        subpixel_offset=subpixel_offset,
+        bg=background_color,
+        scale_modifier=1.0,
+        viewmatrix=view_matrix,
+        projmatrix=full_projection_matrix,
+        sh_degree=degree,
+        campos=camera_center,
+        prefiltered=False,  # This matches the original usage.
+        debug=False,
+    )
+
+    rasterizer = GaussianRasterizer(raster_settings=raster_settings)
+
+    # row, col = torch.triu_indices(3, 3)
+
+    # scales = pc.get_scaling_with_3D_filter
+
+    # Rasterize visible Gaussians to image, obtain their radii (on screen). 
+    rendered_image, alpha_integrated, color_integrated, radii = rasterizer.integrate(
+        points3D=points3D,
+        means3D=gaussian_means,
+        means2D=mean_gradients,
+        shs=shs,
+        opacities=gaussian_opacities[..., None],
+        cov3D_precomp=None,
+        view2gaussian_precomp=None,
+        colors_precomp=None,
+        scales=gaussian_scaling,
+        rotations=gaussian_rotation
+        # cov3D_precomp=gaussian_covariances[i, :, row, col],
+    )
+    
+    return (rendered_image, alpha_integrated, color_integrated)
+
+
+def integrate_batch(
+    points3D: Float[Tensor, "points 3"],
+    batch: dict,
+    view_index: int,
+    gaussians: Gaussians,
+    background_color: Float[Tensor, "3"],
+    scale_invariant: bool,
+    use_sh: bool = True,
+    subpixel_offset: bool = None,
+    kernel_size: float = 0.0,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """
+    integrate Gaussians to the points, we also render the image for visual comparison. 
+    
+    Background tensor (bg_color) must be on GPU!
+    """
+    assert use_sh or gaussians.harmonics.shape[-1] == 1
+
+    if gaussians.mask is not None:
+        gaussian_means = gaussians.means[0][gaussians.mask[0]]
+        # gaussian_covariances = gaussians.covariances[0][gaussians.mask[0]]
+        gaussian_scaling = gaussians.scales[0][gaussians.mask[0]]
+        gaussian_rotation = gaussians.rotations[0][gaussians.mask[0]]
+        gaussian_sh_coefficients = gaussians.harmonics[0][gaussians.mask[0]]
+        gaussian_opacities = gaussians.opacities[0][gaussians.mask[0]]
+    else:
+        gaussian_means = gaussians.means[0]
+        # gaussian_covariances = gaussians.covariances[0]
+        gaussian_scaling = gaussians.scales[0]
+        gaussian_rotation = gaussians.rotations[0]
+        gaussian_sh_coefficients = gaussians.harmonics[0]
+        gaussian_opacities = gaussians.opacities[0]
+
+    views = batch["context"]
+    image_shape = (views["image"].shape[-2], views["image"].shape[-1])
+    intrinsics = views["intrinsics"][0, view_index]
+    extrinsics = views["extrinsics"][0, view_index]
+    near = views["near"][0, view_index]
+    far = views["far"][0, view_index]
+    fov_x, fov_y = get_fov(intrinsics.unsqueeze(0)).unbind(dim=-1)
+
+    # Make sure everything is in a range where numerical issues don't appear.
+    if scale_invariant:
+        scale = 1 / near
+        extrinsics = extrinsics.clone()
+        extrinsics[:3, 3] = extrinsics[:3, 3] * scale[None]
+        # gaussian_covariances = gaussian_covariances * (scale[None, None] ** 2)
+        gaussian_scaling = gaussian_scaling * scale[None, None]
+        gaussian_means = gaussian_means * scale[None]
+        near = near * scale
+        far = far * scale
+
+    camera_center = extrinsics[:3, 3]
+
+    projection_matrix = get_projection_matrix(near[None, ...], far[None, ...], fov_x, fov_y)[0]
+    projection_matrix = rearrange(projection_matrix, "i j -> j i")
+    view_matrix = rearrange(extrinsics.inverse(), "i j -> j i")
+    full_projection_matrix = view_matrix @ projection_matrix
+
+    _, _, n = gaussian_sh_coefficients.shape
+    degree = isqrt(n) - 1
+    shs = rearrange(gaussian_sh_coefficients, "g xyz n -> g n xyz").contiguous()
+    
+    tan_fov_x = math.tan(0.5 * fov_x.item())
+    tan_fov_y = math.tan(0.5 * fov_y.item())
 
     # Set up a tensor for the gradients of the screen-space means.
     mean_gradients = torch.zeros_like(gaussian_means, requires_grad=True)

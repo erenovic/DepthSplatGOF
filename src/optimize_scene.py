@@ -8,10 +8,7 @@ from jaxtyping import install_import_hook
 from os import makedirs
 import warnings
 import numpy as np
-from einops import rearrange
-from pytorch_lightning.loggers.wandb import WandbLogger
-from omegaconf import DictConfig, OmegaConf
-import wandb
+from omegaconf import DictConfig
 import shutil
 
 # Configure beartype and jaxtyping.
@@ -23,17 +20,15 @@ with install_import_hook(
     from src.global_cfg import set_cfg
     from src.logging import cyan, set_logger
     
-    from src.dataset.camera import patch_shim
+    from src.dataset.camera_datasets.camera import patch_shim, calculate_cameras_extent
     from src.surfacing.extract_mesh import marching_tetrahedra_with_binary_search
     from src.dataset import get_dataset
-    from src.misc.LocalLogger import LocalLogger
     from src.gof_binding.load_save_utils import load_model
     from src.gof_binding.scene.gaussian_model import GaussianModel, fetchPly
     from src.gof_binding.training import training
-    from src.dataset.camera import calculate_cameras_extent
     from src.model.types import Gaussians
     from src.extract_mesh import save_model_depth_and_normal
-    from src.dataset.camera_dataset import CameraDataset
+    from src.dataset.camera_datasets.camera_dataset import CameraDataset
 
 
 @hydra.main(

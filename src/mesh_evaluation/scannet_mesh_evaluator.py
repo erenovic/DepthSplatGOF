@@ -1,11 +1,10 @@
 from PIL import Image
-import glob
 from pathlib import Path
 import numpy as np
 import open3d as o3d
 
 from src.mesh_evaluation.mesh_evaluator import MeshEvaluator
-from src.dataset.camera_dataset_scannet import CameraDatasetScannet
+from src.dataset.camera_datasets.camera_dataset_scannet import CameraDatasetScannet
 
 
 class ScannetMeshEvaluator(MeshEvaluator):

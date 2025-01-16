@@ -35,7 +35,7 @@ echo "OUTPUT_DIR      = $MESH_DIR"
 CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=dtu \
     dataset.scene_ids=[] \
     dataset.test_chunk_interval=1 \
-    dataset.image_shape=[576,800] \
+    dataset.image_shape=[352,352] \
     dataset/view_sampler=evaluation \
     dataset.view_sampler.num_context_views=$N_CTXT_VIEWS \
     dataset.view_sampler.index_path=$MESH_INDEX_PATH \
@@ -43,7 +43,9 @@ CUDA_VISIBLE_DEVICES=0 python -m src.extract_mesh +experiment=dtu \
     model.encoder.lowest_feature_resolution=8 \
     model.encoder.gaussian_regressor_channels=16 \
     model.encoder.feature_upsampler_channels=64 \
+    model.encoder.feature_volume.sdf_activation=identity \
     meshing.model_path=$CHECKPOINT_PATH \
     meshing.export_gaussians=true \
     meshing.extract_all_meshes=true \
-    output_dir=$MESH_DIR
+    output_dir=$MESH_DIR \
+    +set_id=$SET_ID

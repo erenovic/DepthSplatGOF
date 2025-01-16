@@ -7,6 +7,31 @@ from einops import repeat, einsum
 
 
 @torch.no_grad()
+def sample_views(extrinsics: Tensor, context_indices: list[int]) -> list[int]:
+    # Apply adaptive choice for cameras
+    combined_measure, _, t_measure = pose_distance(
+        extrinsics[context_indices], extrinsics
+    )
+
+    # Sample context indices from combined_measure row-wise
+    context_index_matrix = torch.tensor(context_indices).repeat(len(context_indices), 1)
+    combined_measure_upper_threshold = torch.gather(
+        combined_measure, dim=1, index=context_index_matrix
+    ).max(dim=1, keepdim=True).values
+    t_measure_upper_threshold = torch.gather(
+        t_measure, dim=1, index=context_index_matrix
+    ).max(dim=1, keepdim=True).values
+
+    mask = (
+        (combined_measure <= combined_measure_upper_threshold) &
+        (t_measure <= t_measure_upper_threshold)
+    )
+    mask = torch.all(mask, dim=0)
+    new_view_indices = torch.where(mask)[0].tolist()
+    return new_view_indices
+
+
+@torch.no_grad()
 def pose_distance(
     reference_pose: Float[Tensor, "ref_view 4 4"], 
     measurement_pose: Float[Tensor, "view 4 4"]

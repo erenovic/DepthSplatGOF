@@ -6,6 +6,8 @@ from .loss_depth_normal_consistency import LossDepthNormalConsistency, LossDepth
 from .loss_depth_distortion import LossDepthDistortionCfgWrapper, LossDepthDistortion
 from .loss_smoothness import LossSmoothness, LossSmoothnessCfgWrapper
 from .loss_depth_predictor_teacher import LossDepthPredictorTeacher, LossDepthPredictorTeacherCfgWrapper
+from .loss_depth import LossDepth, LossDepthCfgWrapper
+from .loss_sdf_reg import LossSDFRegularization, LossSDFRegularizationCfgWrapper
 
 LOSSES = {
     LossLpipsCfgWrapper: LossLpips,
@@ -14,7 +16,9 @@ LOSSES = {
     LossDepthNormalConsistencyCfgWrapper: LossDepthNormalConsistency,
     LossDepthDistortionCfgWrapper: LossDepthDistortion,
     LossSmoothnessCfgWrapper: LossSmoothness,
-    LossDepthPredictorTeacherCfgWrapper: LossDepthPredictorTeacher
+    LossDepthPredictorTeacherCfgWrapper: LossDepthPredictorTeacher,
+    LossDepthCfgWrapper: LossDepth,
+    LossSDFRegularizationCfgWrapper: LossSDFRegularization
 }
 
 LossCfgWrapper = (
@@ -24,7 +28,9 @@ LossCfgWrapper = (
     LossDepthNormalConsistencyCfgWrapper |
     LossDepthDistortionCfgWrapper | 
     LossSmoothnessCfgWrapper |
-    LossDepthPredictorTeacherCfgWrapper
+    LossDepthPredictorTeacherCfgWrapper |
+    LossDepthCfgWrapper |
+    LossSDFRegularizationCfgWrapper
 )
 
 

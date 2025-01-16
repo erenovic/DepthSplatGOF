@@ -48,7 +48,7 @@ class TrainerCfg:
 @dataclass
 class RootCfg:
     wandb: dict
-    mode: Literal["train", "test"]
+    mode: Literal["train", "test", "mesh_gof", "mesh_tsdf", "mesh_sdf"]
     dataset: DatasetCfg
     data_loader: DataLoaderCfg
     model: ModelCfg

@@ -223,6 +223,14 @@ class MultiViewUniMatch(nn.Module):
         features = features[::-1]
 
         return features
+    
+    @property
+    def intermediate_layer_idx(self):
+        return {
+            "vits": [2, 5, 8, 11],
+            "vitb": [2, 5, 8, 11],
+            "vitl": [4, 11, 17, 23],
+        }
 
     def forward(
         self,
@@ -308,16 +316,9 @@ class MultiViewUniMatch(nn.Module):
             concat, (resize_h, resize_w), mode="bilinear", align_corners=True
         )
 
-        # get intermediate features
-        intermediate_layer_idx = {
-            "vits": [2, 5, 8, 11],
-            "vitb": [2, 5, 8, 11],
-            "vitl": [4, 11, 17, 23],
-        }
-
         mono_intermediate_features = list(
             self.pretrained.get_intermediate_layers(
-                concat, intermediate_layer_idx[self.vit_type], return_class_token=False
+                concat, self.intermediate_layer_idx[self.vit_type], return_class_token=False
             )
         )
 
@@ -573,6 +574,7 @@ class MultiViewUniMatch(nn.Module):
 
         results_dict.update({"depth_preds": depth_preds})
         results_dict.update({"match_probs": match_probs})
+        results_dict.update({"cost_volume": cost_volume})   # TODO: Passing features might be better
 
         return results_dict
 

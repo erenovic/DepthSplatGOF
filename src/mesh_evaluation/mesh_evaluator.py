@@ -44,9 +44,9 @@ class MeshEvaluator(ABC):
     @property
     def aligned_path(self): return self.save_dir / 'aligned.ply'
 
-    def __init__(self, cfg: MeshEvaluationCfg, estimation_path: Path):
+    def __init__(self, cfg: MeshEvaluationCfg, save_dir: Path):
         self.cfg = cfg
-        self.save_dir = estimation_path.parent
+        self.save_dir = save_dir
 
     def set_estimated_mesh(self, mesh_path: Path):
         self.estimated_mesh = trimesh.load(str(mesh_path))
@@ -99,6 +99,7 @@ class MeshEvaluator(ABC):
         extrinsics: np.ndarray,
         context_view_ids: list[int | str],
         image_shape: tuple[int, int],
+        is_gof: bool = False
     ):
         """
         Compute the chamfer distance between two point clouds.

@@ -1,31 +1,29 @@
 from dataclasses import dataclass
-from typing import Literal, Optional
+from typing import Literal
 from pathlib import Path
+import re
+import math
 import torch
-from torch.utils.data import IterableDataset
+import cv2
+import numpy as np
 import torchvision.transforms as tf
-from jaxtyping import Float, UInt8
+from einops import repeat
+from jaxtyping import Float
 from torch import Tensor
-from PIL import Image
-from io import BytesIO
-import json
 
-from .dataset import DatasetCfgCommon
-from .dataset_re10k import DatasetRE10k
-from .types import Stage
-from .view_sampler import ViewSampler
-from .view_sampler.view_sampler_evaluation import ViewSamplerEvaluation
-from .camera import Camera
-from .shims.crop_shim import rescale_and_crop
-from ..geometry.projection import get_fov
+from ..dataset import DatasetCfgCommon
+from ..types import Stage
+from ..view_sampler import ViewSampler
+
 from src.dataset.view_sampler.adaptive_sampling import pose_distance
 from src.logging import cyan
-from .camera_dataset import CameraDataset
+from src.dataset.camera_datasets.camera_dataset import CameraDataset
+from src.dataset.shims.crop_shim import crop_sides
 
 
 @dataclass
-class CameraDatasetDTUCfg(DatasetCfgCommon):
-    name: Literal["camera_dtu"]
+class CameraDatasetScannetCfg(DatasetCfgCommon):
+    name: Literal["camera_scannet"]
     roots: list[Path]
     baseline_epsilon: float
     max_fov: float
@@ -34,7 +32,9 @@ class CameraDatasetDTUCfg(DatasetCfgCommon):
     test_len: int
     test_chunk_interval: int
     # test_times_per_scene: int
+    
     scene_ids: list[str]
+
     skip_bad_shape: bool = True
     near: float = -1.0
     far: float = -1.0
@@ -42,20 +42,20 @@ class CameraDatasetDTUCfg(DatasetCfgCommon):
     shuffle_val: bool = True
     train_times_per_scene: int = 1
     highres: bool = False
-    use_index_to_load_chunk: Optional[bool] = False
+    use_index_to_load_chunk: bool = False
     is_finetuning: bool = False
 
 
-class CameraDatasetDTU(CameraDataset):
-    cfg: CameraDatasetDTUCfg
-
-    chunks: list[Path]
+class CameraDatasetScannet(CameraDataset):
+    cfg: CameraDatasetScannetCfg
+    
+    scenes: list[Path]
     near: float = 0.1
     far: float = 1000.0
 
     def __init__(
         self,
-        cfg: CameraDatasetDTUCfg,
+        cfg: CameraDatasetScannetCfg,
         stage: Stage,
         view_sampler: ViewSampler
     ) -> None:
@@ -65,8 +65,9 @@ class CameraDatasetDTU(CameraDataset):
         self.view_sampler = view_sampler
         self.to_tensor = tf.ToTensor()
 
-        assert stage == "test", "Currently only testing is supported for mesh datasets"
+        self.scene_ids = cfg.scene_ids
 
+        assert stage == "test", "Currently only testing is supported for mesh datasets"
         print(cyan(f"Dataset is prepared for Finetuning: {self.cfg.is_finetuning}"))
 
         if cfg.near != -1:
@@ -75,13 +76,11 @@ class CameraDatasetDTU(CameraDataset):
             self.far = cfg.far
 
         # Collect chunks.
-        self.chunks = []
+        self.scenes = []
         for root in cfg.roots:
-            root = root / self.data_stage
-            root_chunks = sorted(
-                [path for path in root.iterdir() if path.suffix == ".torch"]
-            )
-            self.chunks.extend(root_chunks)
+            root = root / "scans_test"
+            root_scenes = sorted([path for path in root.iterdir()])
+            self.scenes.extend(root_scenes)
 
         if len(cfg.scene_ids) == 0:
             self.scene_ids = list(self.view_sampler.index.keys())
@@ -93,31 +92,33 @@ class CameraDatasetDTU(CameraDataset):
         # When testing, the data loaders alternate chunks.
         worker_info = torch.utils.data.get_worker_info()
         if self.stage == "test" and worker_info is not None:
-            self.chunks = [
+            self.scenes = [
                 chunk
-                for chunk_index, chunk in enumerate(self.chunks)
+                for chunk_index, chunk in enumerate(self.scenes)
                 if chunk_index % worker_info.num_workers == worker_info.id
             ]
-    
+
         for scene_id_w_test_num in self.scene_ids:
             scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
             test_num = scene_id_w_test_num.split("_")[-1]
-            
-            chunk_path = self.index[scene_id]
-            # Load the chunk.
-            chunk = torch.load(chunk_path)
 
-
-            for sample in chunk:
-                scene = sample["key"]
-
-                if scene != scene_id:
+            for scene_path in self.scenes:
+                if scene_id != scene_path.name:
                     continue
 
-                extrinsics, intrinsics = self.convert_poses(sample["cameras"])
+                # depth_paths = self.get_data_paths("depth", sample)
+                image_paths = self.get_data_paths("color", scene_path)
 
-                assert len(extrinsics) !=0, f"`scene_id`: {scene} is invalid! Choose a valid Re10K scene ID."
+                sample_image = self.convert_images(image_paths[:1])[0]
 
+                intrinsics, _, extrinsics = self.convert_poses(
+                    scene_path, 
+                    tuple(sample_image.shape[-2:]), 
+                    tuple(sample_image.shape[-2:])
+                )
+
+                # A small hack with a while loop to keep sampling new indices
+                # until we get a valid sample
                 while True:
                     try:
                         context_indices, target_indices = self.view_sampler.sample(
@@ -138,7 +139,7 @@ class CameraDatasetDTU(CameraDataset):
                             continue
                         if torch.isnan(extrinsics[target_indices]).any():
                             continue
-
+                        
                         if self.cfg.is_finetuning:
                             # If we are finetuning, pick all cameras
                             task_indices = torch.arange(len(extrinsics)).tolist()
@@ -180,68 +181,94 @@ class CameraDatasetDTU(CameraDataset):
                     context_indices,
                     target_indices,
                     task_indices,
-                    sample["images"],
+                    image_paths,
                     self.near,
                     self.far,
                     tuple(self.cfg.image_shape),
                     scene_id,
-                    test_num,
+                    test_num
                 )
 
     @classmethod
-    def convert_poses(cls, poses) -> tuple[Float[Tensor, "batch 4 4"], Float[Tensor, "batch 3 3"]]:
-        return DatasetRE10k.convert_poses(poses)
+    def convert_poses(
+        cls, 
+        scan_dir: Path, 
+        img_shape: tuple[int, int], 
+        depth_shape: tuple[int, int] = (1, 1)
+    ):
+        poses_dir = scan_dir / "data" / "pose"
+        poses_files = sorted(poses_dir.glob("*.*"), key=cls.get_order)
+        b = len(poses_files)
 
+        color_intrinsics_path = scan_dir / "data" / "intrinsic" / "intrinsic_color.txt"
+        depth_intrinsics_path = scan_dir / "data" / "intrinsic" / "intrinsic_depth.txt"
+
+        color_intrinsics = torch.from_numpy(np.loadtxt(color_intrinsics_path))[:3, :3]
+        depth_intrinsics = torch.from_numpy(np.loadtxt(depth_intrinsics_path))[:3, :3]
+
+        # Normalize intrinsics to adjust with Re10K data ingestion
+        color_intrinsics[0, 0] /= img_shape[1]
+        color_intrinsics[1, 1] /= img_shape[0]
+        color_intrinsics[0, 2] /= img_shape[1]
+        color_intrinsics[1, 2] /= img_shape[0]
+
+        depth_intrinsics[0, 0] /= depth_shape[1]
+        depth_intrinsics[1, 1] /= depth_shape[0]
+        depth_intrinsics[0, 2] /= depth_shape[1]
+        depth_intrinsics[1, 2] /= depth_shape[0]
+
+        color_intrinsics = repeat(color_intrinsics, "h w -> b h w", b=b)
+        depth_intrinsics = repeat(depth_intrinsics, "h w -> b h w", b=b)
+
+        poses = []
+
+        for file in poses_files:
+            pose = np.loadtxt(file)
+            pose = torch.from_numpy(pose)
+            # pose[:3, 1] *= -1
+            # pose[:3, 2] *= -1
+            poses.append(pose)
+
+        poses = torch.stack(poses)
+
+        return (
+            color_intrinsics.type(torch.float32), 
+            depth_intrinsics.type(torch.float32), 
+            poses.type(torch.float32)       # This is actually c2w matrix
+        )
+    
     @classmethod
     def convert_images(
-        cls, images: list[UInt8[Tensor, "..."]],
-    ) -> Float[Tensor, "batch 3 height width"]:
-        return DatasetRE10k.convert_images(images)
+        cls,
+        image_paths: list[Path],
+    ) -> Float[Tensor, "batch 3 height width"] | Float[Tensor, "batch 1 height width"]:
+        torch_images = []
+        for image_path in image_paths:
+            image = cv2.imread(str(image_path), -1)
+            torch_images.append(cls.to_tensor(image))
 
-    @property
-    def data_stage(self) -> Stage:
-        if self.cfg.overfit_to_scene is not None:
-            return "test"
-        if self.stage == "val":
-            return "test"
-        return self.stage
+        img_batch = torch.stack(torch_images)
 
-    @property
-    def index(self):
-        merged_index = {}
-        data_stages = [self.data_stage]
-
-        for data_stage in data_stages:
-            for i, root in enumerate(self.cfg.roots):
-                # Load the root's index.
-                with (root / data_stage / "index.json").open("r") as f:
-                    index = json.load(f)
-                index = {k: Path(root / data_stage / v) for k, v in index.items()}
-
-                # The constituent datasets should have unique keys.
-                assert not (set(merged_index.keys()) & set(index.keys()))
-
-                # Merge the root's index into the main index.
-                merged_index = {**merged_index, **index}
-        return merged_index
+        # Add channel dimension (required for depth images)
+        if img_batch.dim() == 3:
+            img_batch = img_batch.unsqueeze(1)
+        
+        img_batch = img_batch.type(torch.float32)
+        return crop_sides(img_batch, 10)
     
     @classmethod
-    def rescale_vertices(cls, vertices):
-        """
-        The conversion of data from MVS dataset scales the extrinsics matrix last column
-        (camera position) by (1. / 200). This function rescales the vertices to the original scale.
-        """
-        return vertices * 200.0
+    def get_data_paths(cls, data_type: Literal['color', 'depth'], scan_dir: Path):
+        image_dir = scan_dir / "data" / data_type
+        image_files = sorted(image_dir.glob("*.*"), key=cls.get_order)
+        return image_files
     
     @classmethod
-    def rescale_extrinsics(cls, extrinsics, intrinsics):
-        """
-        The conversion of data from MVS dataset scales the extrinsics matrix last column
-        (camera position) by (1. / 200). This function rescales the extrinsics to the original scale.
-        """
-        extrinsics[:, :, -1] *= 200.0
-        # intrinsics[:, :2] *= 0.25
-        return extrinsics, intrinsics
+    def get_order(cls, file):
+        file_pattern = re.compile(r'.*?(\d+).*')
+        match = file_pattern.match(file.name)
+        if not match:
+            return math.inf
+        return int(match.groups()[0])
     
     def get_cameras_from_indices(
         self, 
@@ -251,34 +278,33 @@ class CameraDatasetDTU(CameraDataset):
         tgt_cam_indices: list[int],
         mesh_cam_indices: list[int],
     ):
-        chunk_path = self.index[chosen_scene]
+        # Load the scene.
+        for scene_path in self.scenes:
+            if scene_path.name == chosen_scene:
+                break
 
-        # Load the chunk.
-        chunk = torch.load(chunk_path)
+        # depth_paths = self.get_data_paths("depth", sample)
+        image_paths = self.get_data_paths("color", scene_path)
 
-        for sample in chunk:
-            scene = sample["key"]
+        sample_image = self.convert_images(image_paths[:1])[0]
 
-            if scene != chosen_scene:
-                continue
+        intrinsics, _, extrinsics = self.convert_poses(
+            scene_path, 
+            tuple(sample_image.shape[-2:]), 
+            tuple(sample_image.shape[-2:])
+        )
 
-            extrinsics, intrinsics = self.convert_poses(sample["cameras"])
+        return self.cam_iterator(
+            intrinsics,
+            extrinsics,
+            ctxt_cam_indices,
+            tgt_cam_indices,
+            mesh_cam_indices,
+            image_paths,
+            self.near,
+            self.far,
+            tuple(self.cfg.image_shape),
+            chosen_scene,
+            test_num
+        )
 
-            # Skip the example if the field of view is too wide.
-            if (get_fov(intrinsics).rad2deg() > self.cfg.max_fov).any():
-                print(f"Skipping {scene} because the field of view is too wide.")
-                continue
-
-            return self.cam_iterator(
-                intrinsics,
-                extrinsics,
-                ctxt_cam_indices,
-                tgt_cam_indices,
-                mesh_cam_indices,
-                sample["images"],
-                self.near,
-                self.far,
-                tuple(self.cfg.image_shape),
-                scene,
-                test_num=test_num,
-            )

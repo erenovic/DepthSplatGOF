@@ -1,6 +1,8 @@
 from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Optional, Protocol, runtime_checkable
+import mcubes
+import trimesh
 
 import moviepy.editor as mpy
 import torch
@@ -22,7 +24,10 @@ import math
 from ..dataset.data_module import get_data_shim
 from ..dataset.types import BatchedExample
 from ..dataset import DatasetCfg
-from ..evaluation.metrics import compute_lpips, compute_psnr, compute_ssim
+from ..evaluation.metrics import (
+    compute_lpips, compute_psnr, compute_ssim, 
+    compute_abs_rel, compute_rmse, compute_l1_error
+)
 from ..global_cfg import get_cfg
 from ..loss import Loss
 from ..loss.loss_depth_normal_consistency import LossDepthNormalConsistency
@@ -43,12 +48,22 @@ from ..visualization.color_map import apply_color_map_to_image
 from ..visualization.layout import add_border, hcat, vcat
 from ..visualization.validation_in_3d import render_cameras, render_projections
 from .decoder.decoder import Decoder, DepthRenderingMode, DecoderOutput
-from .encoder import Encoder
+# from .encoder import Encoder
+from .encoder.encoder_depthsplat import EncoderDepthSplat
 from .types import Gaussians
 from .encoder.visualization.encoder_visualizer import EncoderVisualizer
+from .encoder.feature_volume.feature_volume import plot_visibility_volume, plot_sdf_volume
+from src.loss.loss_depth import LossDepth, LossDepthCfgWrapper, LossDepthCfg
 from src.visualization.vis_depth import viz_depth_tensor
 from PIL import Image
 from ..misc.stablize_camera import render_stabilization_path
+from src.surfacing.extract_mesh_sdf import extract_fields
+from src.logging import cyan
+from src.dataset.types import Stage
+from src.surfacing.extract_gof_mesh_from_batch import (
+    marching_tetrahedra_with_binary_search, subsample_mesh,
+    rescale_and_transform_vertices
+)
 
 
 @dataclass
@@ -56,6 +71,9 @@ class OptimizerCfg:
     lr: float
     warm_up_steps: int
     lr_monodepth: float
+    lr_feature_volume: float
+    lr_transformation_scale: float
+    lr_sdf_network: float
     weight_decay: float
     disable_depth_predictor_optimization: bool
 
@@ -125,14 +143,16 @@ class ModelWrapper(LightningModule):
         optimizer_cfg: OptimizerCfg,
         test_cfg: TestCfg,
         train_cfg: TrainCfg,
-        encoder: Encoder,
+        encoder: EncoderDepthSplat,
         encoder_visualizer: Optional[EncoderVisualizer],
         decoder: Decoder,
         losses: list[Loss],
         step_tracker: StepTracker | None,
         eval_data_cfg: Optional[DatasetCfg | None] = None,
+        mode: Stage = "train",
     ) -> None:
         super().__init__()
+        self.mode = mode
         self.optimizer_cfg = optimizer_cfg
         self.test_cfg = test_cfg
         self.train_cfg = train_cfg
@@ -168,6 +188,8 @@ class ModelWrapper(LightningModule):
 
         if isinstance(gaussians, dict):
             pred_depths = gaussians["depths"]
+            pred_sdf = gaussians["sdf"]
+            pred_depth_probs = gaussians["depth_probs"]
             gaussians = gaussians["gaussians"]
 
         batch_size = batch["target"]["extrinsics"].size(0)
@@ -294,6 +316,16 @@ class ModelWrapper(LightningModule):
                     clamp_large_error=self.train_cfg.train_ignore_large_loss,
                     valid_depth_mask=valid_depth_mask,
                 )
+            elif loss_fn.name == "sdf_regularization":
+                loss: Tensor = loss_fn.forward(
+                    output,
+                    pred_depths,
+                    feature_volume=self.encoder.feature_volume,
+                    batch=batch,
+                    gaussians=gaussians,
+                    global_step=self.global_step,
+                    valid_depth_mask=valid_depth_mask,
+                )
             elif loss_fn.name == "depth_predictor_teacher":
                 loss: Tensor = loss_fn.forward(
                     output,
@@ -323,6 +355,16 @@ class ModelWrapper(LightningModule):
                     self.global_step,
                     valid_depth_mask=valid_depth_mask,
                 )
+            elif loss_fn.name == "depth_loss":
+                loss: Tensor = loss_fn.forward(
+                    output,
+                    pred_depths,
+                    batch,
+                    gaussians,
+                    self.global_step,
+                    clamp_large_error=-1.,
+                    valid_depth_mask=None
+                )
             else:
                 loss: Tensor = loss_fn.forward(
                     output,
@@ -335,7 +377,10 @@ class ModelWrapper(LightningModule):
             total_loss = total_loss + loss
 
             # if (batch_idx % self.train_cfg.print_log_every_n_steps == 0) and loss.requires_grad:
-            #     self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
+            # #     # self.log_gaussian_param_grads(loss_fn.name, loss, gaussians)
+
+            #     print(loss_fn.name, loss.item())
+            #     breakpoint()
 
         # color loss on intermediate output
         if supervise_intermediate_depth:
@@ -374,12 +419,22 @@ class ModelWrapper(LightningModule):
                                 clamp_large_error=self.train_cfg.train_ignore_large_loss,
                                 valid_depth_mask=valid_depth_mask,
                             )
+                        elif loss_fn.name == "sdf_regularization":
+                            loss: Tensor = loss_fn.forward(
+                                curr_output,
+                                curr_pred_depths_intermediate,
+                                feature_volume=self.encoder.feature_volume,
+                                batch=batch,
+                                gaussians=gaussians,
+                                global_step=self.global_step,
+                                valid_depth_mask=valid_depth_mask,
+                            )
                         elif loss_fn.name == "depth_predictor_teacher":
                             curr_teacher_pred_depths_intermediate = teacher_depth_preds_intermediate[
                                 (batch_size * i) : (batch_size * (i + 1))
                             ]
                             loss: Tensor = loss_fn.forward(
-                                output,
+                                curr_output,
                                 curr_pred_depths_intermediate,
                                 batch,
                                 curr_teacher_pred_depths_intermediate,
@@ -430,9 +485,19 @@ class ModelWrapper(LightningModule):
                             clamp_large_error=self.train_cfg.train_ignore_large_loss,
                             valid_depth_mask=valid_depth_mask,
                         )
+                    elif loss_fn.name == "sdf_regularization":
+                        loss: Tensor = loss_fn.forward(
+                            output_intermediate,
+                            pred_depths_intermediate,
+                            feature_volume=self.encoder.feature_volume,
+                            batch=batch,
+                            gaussians=gaussians,
+                            global_step=self.global_step,
+                            valid_depth_mask=valid_depth_mask,
+                        )
                     elif loss_fn.name == "depth_predictor_teacher":
                         loss: Tensor = loss_fn.forward(
-                            output,
+                            output_intermediate,
                             pred_depths_intermediate,
                             batch,
                             teacher_depth_preds_intermediate,
@@ -458,6 +523,16 @@ class ModelWrapper(LightningModule):
                             gaussians,
                             self.global_step,
                             valid_depth_mask=valid_depth_mask,
+                        )
+                    elif loss_fn.name == "depth_loss":
+                        loss: Tensor = loss_fn.forward(
+                            output_intermediate,
+                            pred_depths_intermediate,
+                            batch,
+                            gaussians,
+                            self.global_step,
+                            clamp_large_error=-1.,
+                            valid_depth_mask=None
                         )
                     else:
                         loss = loss_fn.forward(
@@ -493,34 +568,68 @@ class ModelWrapper(LightningModule):
         self.log("info/gaussian_min_scale_norm", gaussians.scales.norm(dim=-1).min())
         self.log("info/gaussian_max_scale_norm", gaussians.scales.norm(dim=-1).max())
 
+        if getattr(self.encoder, "feature_volume", None):
+            self.log(
+                "info/opacity_multiplier", 
+                self.encoder.feature_volume.transformation_scale.item()
+            )
+        
+        self.log("info/opacity_mean", gaussians.opacities.mean())
+        self.log("info/opacity_min", gaussians.opacities.min())
+        self.log("info/opacity_max", gaussians.opacities.max())
+
+        if "sdf_regularization" in self.losses:
+            self.log("info/sdf_min", pred_sdf.min())
+            self.log("info/sdf_max", pred_sdf.max())
+            self.log("info/sdf_mean", pred_sdf.mean())
+
         # Tell the data loader processes about the current step.
         if self.step_tracker is not None:
             self.step_tracker.set_step(self.global_step)
 
         # if self.global_step == 5 and self.global_rank == 0:
         #     os.system("nvidia-smi")
-
+        self.total_loss = total_loss
         return total_loss
-   
+
     # def on_after_backward(self) -> None:
+        
+    #     if self.global_step % 1000 != 1: return
+
+    #     layer_summary = []
     #     valid_gradients = True
-    #     invalid_grads = []
     #     for name, param in self.named_parameters():
     #         if param.grad is not None:
     #             valid_gradients = (not (torch.isnan(param.grad).any() or torch.isinf(param.grad).any())) and valid_gradients
-    #             if not valid_gradients:
-    #                 print(name)
+    #             if not valid_gradients: print(f"Invalid gradient found in {name}")
 
-    #     if not valid_gradients:
-    #         print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
-    #         # Access logger and print all separate losses)
-    #         print(self._trainer._results["training_step.loss/mse"])
-    #         print(self._trainer._results["training_step.loss/lpips"])
-    #         # print(self._trainer._results["training_step.loss/depth_distortion"])
-    #         print(self._trainer._results["training_step.loss/depth_normal_consistency"])
-    #         # print(self._trainer._results["training_step.loss/smoothness"])
+    #             grad_mean = param.grad.abs().mean()
+    #             grad_max = param.grad.abs().max()
+    #             grad_min = param.grad.abs().min()
+    #             layer_summary.append((name, grad_min, grad_mean, grad_max))
+                
+    #             # Log gradients to logger
+    #             # self.log(f"grad/{name}/mean", grad_mean, on_step=True, on_epoch=False)
+    #             # self.log(f"grad/{name}/max", grad_max, on_step=True, on_epoch=False)
+    #             # self.log(f"grad/{name}/min", grad_min, on_step=True, on_epoch=False)
+    #             # print(f"{name}: mean={grad_mean:.6e}, max={grad_max:.6e}, min={grad_min:.6e}")
 
-    #         self.zero_grad()
+    #     layer_summary.sort(key=lambda x: x[0], reverse=True)
+
+    #     # Sort by mean gradient for better visualization
+    #     for name, grad_min, grad_mean, grad_max in layer_summary:
+    #         print(f"{name}: min={grad_min:.6e}, mean={grad_mean:.6e}, max={grad_max:.6e}")
+
+    #     # if not valid_gradients:
+    #     #     print("Found invalid gradients. Zeroing gradients and skipping optimizer step.")
+    #     #     # Access logger and print all separate losses)
+    #     #     print(self._trainer._results["training_step.loss/mse"])
+    #     #     print(self._trainer._results["training_step.loss/lpips"])
+    #     #     # print(self._trainer._results["training_step.loss/depth_distortion"])
+    #     #     print(self._trainer._results["training_step.loss/depth_normal_consistency"])
+    #     #     # print(self._trainer._results["training_step.loss/smoothness"])
+
+    #     #     self.zero_grad()
 
     def test_step(self, batch, batch_idx):
         batch: BatchedExample = self.data_shim(batch)
@@ -718,6 +827,8 @@ class ModelWrapper(LightningModule):
                     self.test_step_outputs[f"ssim"] = []
                 if f"lpips" not in self.test_step_outputs:
                     self.test_step_outputs[f"lpips"] = []
+                if (f"depth_loss" not in self.test_step_outputs) and ("depth_loss" in self.losses):
+                    self.test_step_outputs[f"depth_loss"] = []
 
                 self.test_step_outputs[f"psnr"].append(
                     compute_psnr(rgb_gt, rgb).mean().item()
@@ -784,6 +895,7 @@ class ModelWrapper(LightningModule):
 
         if isinstance(gaussians_softmax, dict):
             pred_depths = gaussians_softmax["depths"]
+            # pred_sdf = gaussians_softmax["sdf"]
             if "depth" in batch["context"]:
                 depth_gt = batch["context"]["depth"]  # [B, V, H, W]
             gaussians_softmax = gaussians_softmax["gaussians"]
@@ -839,11 +951,36 @@ class ModelWrapper(LightningModule):
                 concat.append(inverse_depth_pred[i])
 
             concat = torch.cat(concat, dim=1)  # [H, W*N]
-
             depth_viz = viz_depth_tensor(concat.cpu().detach())  # [3, H, W*N]
+
+            if "depth" in batch["context"]:
+                depth_gt = batch["context"]["depth"][0]
+                inverse_depth_gt = depth_gt + 1e-6
+
+                concat_gt_depth = []
+                for i in range(inverse_depth_gt.size(0)):
+                    concat_gt_depth.append(inverse_depth_gt[i])
+
+                concat_gt_depth = torch.cat(concat_gt_depth, dim=1)  # [H, W*N]
+                depth_gt_viz = viz_depth_tensor(concat_gt_depth.cpu().detach())  # [3, H, W*N]
+                
+                depth_viz = torch.cat((depth_gt_viz, depth_viz), dim=1)  # [3, H, W*2]
+
+                depth_diff = torch.abs(pred_depths - depth_gt)
+                depth_diff_normalized = (depth_diff - depth_diff.min()) / (depth_diff.max() - depth_diff.min())
+
+                concat_diff_depth = []
+                for i in range(depth_diff_normalized.size(0)):
+                    concat_diff_depth.append(depth_diff_normalized[i])
+
+                concat_diff_depth = torch.cat(concat_diff_depth, dim=1)
+                depth_diff_viz = viz_depth_tensor(concat_diff_depth.cpu().detach(), colormap="viridis")
+
+                depth_viz = torch.cat((depth_viz, depth_diff_viz), dim=1)
 
             # also concat images
             input_images = batch["context"]["image"][0]  # [N, 3, H, W]
+
             concat_img = [img for img in input_images]
             concat_img = torch.cat(concat_img, dim=-1) * 255  # [3, H, W*N]
 
@@ -878,6 +1015,18 @@ class ModelWrapper(LightningModule):
                 self.log(f"val/lpips_{tag}", lpips)
                 ssim = compute_ssim(rgb_gt, rgb).mean()
                 self.log(f"val/ssim_{tag}", ssim)
+
+            if "depth_loss" in self.losses:
+                loss: Tensor = self.losses["depth_loss"].forward(
+                    output_softmax,
+                    pred_depths.unsqueeze(0),
+                    batch,
+                    gaussians_softmax,
+                    self.global_step,
+                    clamp_large_error=-1.,
+                    valid_depth_mask=None
+                )
+                self.log(f"val/depth_loss_{tag}", loss)
 
             num_gaussians = (
                 gaussians_softmax.mask[0].sum().item() if gaussians_softmax.mask is not None else
@@ -1025,6 +1174,273 @@ class ModelWrapper(LightningModule):
                 # run full test sets eval on rank=0 device
                 self.run_full_test_sets_eval()
 
+                self.extract_mesh_from_sdf()
+
+    def predict_step(self, batch, batch_idx: int):
+        batch: BatchedExample = self.data_shim(batch)
+        b, v, _, h, w = batch["target"]["image"].shape
+
+        assert b == 1, "Batch size must be 1 for prediction."
+        
+        (scene,) = batch["scene"]
+        scene_id, test_id = scene.split("_")
+
+        output_path = self.logger.save_dir
+        dataset_name = batch["dataset"][0]
+        nctxt = batch["context"]["image"].shape[1]
+        set_id = 0
+
+        save_path = (
+            output_path / (dataset_name + "_results") / "mesh" / 
+            f"nctxt{nctxt}" / f"set{set_id}" / scene_id / test_id / self.mode
+        )
+        os.makedirs(save_path, exist_ok=True)
+
+        print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
+
+        torch.cuda.synchronize()
+        mesh_time = time.time()
+
+        if self.mode == "mesh_sdf":
+            num_gaussians, num_vertices, num_faces = self.mesh_sdf(batch, save_path)
+        elif self.mode == "mesh_gof":
+            num_gaussians, num_vertices, num_faces = self.mesh_gof(batch, save_path)
+        elif self.mode == "mesh_tsdf":
+            num_gaussians, num_vertices, num_faces = self.mesh_tsdf(batch, save_path)
+
+        torch.cuda.synchronize()
+        mesh_time = time.time() - mesh_time
+        
+        # Save camera indices as a json file for context, target and mesh cameras
+        results = {
+            "scene_id": scene,
+            "image_shape": (h, w),
+            "num_context_views": nctxt,
+            "num_gaussians": num_gaussians,
+            "mesh_time": mesh_time,
+            "mesh_info": {
+                "num_faces": num_faces,
+                "num_vertices": num_vertices
+            },
+            "gpu_model": torch.cuda.get_device_name(0),
+            "img_ids": batch["context"]["index"][0].tolist(),
+            # "target_indices": [camera.uid for camera in tgt_cameras],
+            # "mesh_indices": [camera.uid for camera in mesh_cameras],
+            # "near": ctxt_cameras[0].znear.item(),
+            # "far": ctxt_cameras[0].zfar.item(),
+        }
+        with open(save_path / "mesh_results.json", "w") as f:
+            json.dump(results, f, indent=4)
+
+        # Empty cache at the end of each scene reconstruction
+        torch.cuda.empty_cache()
+
+    def mesh_sdf(self, batch, save_path: Path):
+        with self.benchmarker.time("encoder"):
+            gaussians = self.encoder(
+                batch["context"],
+                self.global_step,
+                deterministic=False,
+            )
+            volume_mask = gaussians["volume_mask"]
+            frustum_mask = torch.sum(
+                volume_mask, dim=-1
+            ) > self.encoder.feature_volume.minimum_visible_views
+            up_coords = gaussians["up_coords"]
+            gaussians = gaussians["gaussians"]
+
+            batch_ind = torch.nonzero(up_coords[:, 0] == 0).squeeze(1)
+            coords = up_coords[batch_ind][:, 1:]
+            frustum_mask = frustum_mask[batch_ind]
+
+        bound_min = torch.tensor([-1, -1, -1], dtype=torch.float32)
+        bound_max = torch.tensor([1, 1, 1], dtype=torch.float32)
+        resolution = 360
+        threshold = 0.0
+
+        # Extracts the SDF field
+        u = extract_fields(
+            self.encoder, 
+            bound_min, bound_max, 
+            resolution,
+            device=batch["target"]["image"].device
+        )
+        vertices, triangles = mcubes.marching_cubes(u, threshold)
+
+        b_max_np = bound_max.detach().cpu().numpy()
+        b_min_np = bound_min.detach().cpu().numpy()
+
+        # Scale the vertices back to the original space
+        vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
+        scale_matrix = batch["scale_matrix"][0].detach().cpu().numpy()
+        vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+
+        # Revert the reference frame view
+        transform_matrix = batch["trans_matrix"][0].detach().cpu().numpy()
+        vertices_homo = np.concatenate([vertices, np.ones_like(vertices[:, :1])], axis=1)
+        vertices = np.matmul(transform_matrix, vertices_homo[:, :, None])[:, :3, 0]
+
+        mesh = trimesh.Trimesh(vertices, triangles)
+        mesh_save_path = save_path / f"mesh_{self.global_step}.ply"
+        mesh.export(mesh_save_path)
+
+        imgs = hcat(add_label(vcat(*batch["context"]["image"][0]), "Context"))
+        prepped_imgs = prep_image(add_border(imgs))
+
+        # Save image
+        img_save_path = save_path / f"context_images.png"
+        Image.fromarray(prepped_imgs).save(str(img_save_path))
+
+        return len(gaussians), len(vertices), len(triangles)
+
+    def mesh_gof(self, batch, save_path: Path):
+        with self.benchmarker.time("encoder"):
+            gaussians = self.encoder(
+                batch["context"],
+                self.global_step,
+                deterministic=False,
+            )
+            gaussians = gaussians["gaussians"]
+
+        mesh_path = marching_tetrahedra_with_binary_search(
+            render_path=save_path,
+            batch=batch,
+            gaussians=gaussians,
+            background=torch.tensor([0.0, 0.0, 0.0]).to(gaussians.means.device),
+            kernel_size=0.0,
+            scale_invariant=self.decoder.cfg.scale_invariant,
+            filter_mesh=True,
+            texture_mesh=True,
+            n_binary_steps=8,
+        )
+
+        SUBSAMPLE_RATIO = (256 * 256) / (576 * 800)
+        temp_path = subsample_mesh(mesh_path, SUBSAMPLE_RATIO)
+        reduced_mesh = trimesh.load(temp_path)
+
+        num_faces = np.asarray(reduced_mesh.faces).shape[0]
+        vertices = np.asarray(reduced_mesh.vertices)
+        num_vertices = vertices.shape[0]
+
+        new_vertices = rescale_and_transform_vertices(
+            vertices,
+            batch["scale_matrix"][0].detach().cpu().numpy(),
+            batch["trans_matrix"][0].detach().cpu().numpy(),
+        )
+        reduced_mesh.vertices = new_vertices
+        final_path = save_path / "final_mesh.ply"
+        reduced_mesh.export(str(final_path))
+
+        return len(gaussians), num_vertices, num_faces
+
+    def mesh_tsdf(self, batch, save_path: Path):
+        with self.benchmarker.time("encoder"):
+            gaussians = self.encoder(
+                batch["context"],
+                self.global_step,
+                deterministic=False,
+            )
+            depths = gaussians["depths"]
+
+    @rank_zero_only
+    def extract_mesh_from_sdf(self) -> None:
+        start_t = time.time()
+
+        pred_depths = None
+        depth_gt = None
+
+        full_testsets = self.trainer.datamodule.test_dataloader(
+            dataset_cfg=self.eval_data_cfg
+        )
+
+        self.benchmarker.clear_history()
+        time_skip_first_n_steps = min(
+            self.train_cfg.eval_time_skip_steps, len(full_testsets)
+        )
+        time_skip_steps_dict = {"encoder": 0, "decoder": 0}
+
+        for batch_idx, batch in tqdm(enumerate(full_testsets), total=1):
+            if batch_idx >= 1.0:
+                break
+            print(cyan(f"Scene for mesh: {batch['scene'][0]}"))
+
+            batch = self.data_shim(batch)
+            batch = self.transfer_batch_to_device(batch, "cuda", dataloader_idx=0)
+
+            # Render Gaussians.
+            b, v, _, h, w = batch["target"]["image"].shape
+            assert b == 1
+            if batch_idx < time_skip_first_n_steps:
+                time_skip_steps_dict["encoder"] += 1
+                time_skip_steps_dict["decoder"] += v
+
+            with self.benchmarker.time("encoder"):
+                gaussians = self.encoder(
+                    batch["context"],
+                    self.global_step,
+                    deterministic=False,
+                )
+                volume_mask = gaussians["volume_mask"]
+                frustum_mask = torch.sum(
+                    volume_mask, dim=-1
+                ) > self.encoder.feature_volume.minimum_visible_views
+                up_coords = gaussians["up_coords"]
+                gaussians = gaussians["gaussians"]
+
+                batch_ind = torch.nonzero(up_coords[:, 0] == 0).squeeze(1)
+                coords = up_coords[batch_ind][:, 1:]
+                frustum_mask = frustum_mask[batch_ind]
+
+            # plotly_dir = Path(self.logger.save_dir) / "plotly"
+            # os.makedirs(plotly_dir, exist_ok=True)
+            # plot_visibility_volume(
+            #     coords, frustum_mask, 
+            #     path=plotly_dir / f"vis_volume_iter_{self.global_step}.html"
+            # )
+
+            bound_min = torch.tensor([-1, -1, -1], dtype=torch.float32)
+            bound_max = torch.tensor([1, 1, 1], dtype=torch.float32)
+            resolution = 360
+            threshold = 0.0
+
+            # Extracts the SDF field
+            u = extract_fields(
+                self.encoder, 
+                bound_min, bound_max, 
+                resolution,
+                device=batch["target"]["image"].device
+            )
+            vertices, triangles = mcubes.marching_cubes(u, threshold)
+
+            # plot_sdf_volume(u, path=plotly_dir / f"sdf_volume_iter_{self.global_step}.html")
+        
+            b_max_np = bound_max.detach().cpu().numpy()
+            b_min_np = bound_min.detach().cpu().numpy()
+
+            # Scale the vertices back to the original space
+            vertices = vertices / (resolution - 1.0) * (b_max_np - b_min_np)[None, :] + b_min_np[None, :]
+            scale_matrix = batch["scale_matrix"][0].detach().cpu().numpy()
+            vertices = vertices * scale_matrix[0, 0] + scale_matrix[:3, 3][None]
+
+            # Revert the reference frame view
+            transform_matrix = batch["trans_matrix"][0].detach().cpu().numpy()
+            vertices_homo = np.concatenate([vertices, np.ones_like(vertices[:, :1])], axis=1)
+            vertices = np.matmul(transform_matrix, vertices_homo[:, :, None])[:, :3, 0]
+
+            mesh = trimesh.Trimesh(vertices, triangles)
+            save_path = Path(self.logger.save_dir) / "meshes" / f"{batch['scene'][0]}_{self.global_step}.ply"
+            os.makedirs(save_path.parent, exist_ok=True)
+            mesh.export(save_path)
+
+            imgs = hcat(add_label(vcat(*batch["context"]["image"][0]), "Context"))
+
+            self.logger.log_image(
+                "mesh_ctxt_images",
+                [prep_image(add_border(imgs))],
+                step=self.global_step,
+                caption=batch["scene"]
+            )
+
     @rank_zero_only
     def run_full_test_sets_eval(self) -> None:
         start_t = time.time()
@@ -1045,7 +1461,7 @@ class ModelWrapper(LightningModule):
 
         # evaluate depth
         if self.train_cfg.viz_depth:
-            for score_tag in ("abs_rel", "rmse", "a1"):
+            for score_tag in ("depth/abs_rel", "depth/rmse", "depth/l1_error"):
                 scores_dict[score_tag] = {}
                 for method_tag in ("deterministic", "probabilistic"):
                     scores_dict[score_tag][method_tag] = []
@@ -1082,8 +1498,24 @@ class ModelWrapper(LightningModule):
                 if isinstance(gaussians_probabilistic, dict):
                     pred_depths = gaussians_probabilistic["depths"]
                     if "depth" in batch["context"]:
-                        depth_gt = batch["context"]["depth"]
+                        depth_gt = batch["context"]["depth"][0]
                     gaussians_probabilistic = gaussians_probabilistic["gaussians"]
+
+            if ("depth" in batch["context"]) and (self.train_cfg.viz_depth):
+                # Compute validation metrics for depth.
+                tags = ["probabilistic"]
+                depths = [pred_depths[0]]
+    
+                for tag, depth in zip(tags, depths):
+                    scores_dict["depth/abs_rel"][tag].append(
+                        compute_abs_rel(depth_gt, depth).mean().item()
+                    )
+                    scores_dict["depth/rmse"][tag].append(
+                        compute_rmse(depth_gt, depth).mean().item()
+                    )
+                    scores_dict["depth/l1_error"][tag].append(
+                        compute_l1_error(depth_gt, depth).mean().item()
+                    )
 
             if not self.train_cfg.forward_depth_only:
                 with self.benchmarker.time("decoder", num_calls=v):
@@ -1320,19 +1752,32 @@ class ModelWrapper(LightningModule):
     def configure_optimizers(self):
         if self.optimizer_cfg.disable_depth_predictor_optimization:
             params = []
+            feature_volume_params = []
+            transformation_scale_params = []
+            sdf_network_params = []
+            feat_vol_lr = self.optimizer_cfg.lr_feature_volume
+            sdf_network_lr = self.optimizer_cfg.lr_sdf_network
+            trans_scale_lr = self.optimizer_cfg.lr_transformation_scale
 
             for name, param in self.named_parameters():
-                if "depth_predictor" not in name:
+                if "feature_volume.transformation_scale" in name:
+                    transformation_scale_params.append(param)
+                elif "feature_volume.sdf_network" in name:
+                    sdf_network_params.append(param)
+                elif "feature_volume" in name:
+                    feature_volume_params.append(param)
+                elif "depth_predictor" not in name:
                     params.append(param)
                 else:
-                    if ("regressor" in name) or ("upsampler" in name):
-                        # params.append(param)
-                        param.requires_grad = False
-                    else:
-                        param.requires_grad = False
-
+                    param.requires_grad = False
+                    
             optimizer = torch.optim.AdamW(
-                [{"params": params, "lr": self.optimizer_cfg.lr}],
+                [
+                    {"params": params, "lr": self.optimizer_cfg.lr},
+                    {"params": feature_volume_params, "lr": feat_vol_lr},
+                    {"params": transformation_scale_params, "lr": trans_scale_lr},
+                    {"params": sdf_network_params, "lr": sdf_network_lr},
+                ],
                 weight_decay=self.optimizer_cfg.weight_decay,
             )
 
@@ -1348,10 +1793,20 @@ class ModelWrapper(LightningModule):
         elif self.optimizer_cfg.lr_monodepth > 0:
             pretrained_params = []
             new_params = []
+            feature_volume_params = []
+            transformation_scale_params = []
+            feat_vol_lr = self.optimizer_cfg.lr_feature_volume
+            trans_scale_lr = self.optimizer_cfg.lr_transformation_scale
+
+            [name for name, _ in self.named_parameters()]
 
             for name, param in self.named_parameters():
                 if "pretrained" in name:
                     pretrained_params.append(param)
+                elif "feature_volume.transformation_scale" in name:
+                    transformation_scale_params.append(param)
+                elif "feature_volume" in name:
+                    feature_volume_params.append(param)
                 else:
                     new_params.append(param)
 
@@ -1362,13 +1817,15 @@ class ModelWrapper(LightningModule):
                         "lr": self.optimizer_cfg.lr_monodepth,
                     },
                     {"params": new_params, "lr": self.optimizer_cfg.lr},
+                    {"params": feature_volume_params, "lr": feat_vol_lr},
+                    {"params": transformation_scale_params, "lr": trans_scale_lr},
                 ],
                 weight_decay=self.optimizer_cfg.weight_decay,
             )
 
             scheduler = torch.optim.lr_scheduler.OneCycleLR(
                 optimizer,
-                [self.optimizer_cfg.lr_monodepth, self.optimizer_cfg.lr],
+                [self.optimizer_cfg.lr_monodepth, self.optimizer_cfg.lr, feat_vol_lr, trans_scale_lr],
                 self.trainer.max_steps + 10,
                 pct_start=0.01,
                 cycle_momentum=False,
@@ -1413,6 +1870,10 @@ class ModelWrapper(LightningModule):
                     self.log(f"grad/{attribute_name}/{loss_name}/mean", torch.abs(grad_attribute).mean())
                     self.log(f"grad/{attribute_name}/{loss_name}/max", torch.abs(grad_attribute).max())
                     self.log(f"grad/{attribute_name}/{loss_name}/min", torch.abs(grad_attribute).min())
+
+                    print(f"grad/{attribute_name}/{loss_name}/mean: {torch.abs(grad_attribute).mean()}")
+                    print(f"grad/{attribute_name}/{loss_name}/max: {torch.abs(grad_attribute).max()}")
+                    print(f"grad/{attribute_name}/{loss_name}/min: {torch.abs(grad_attribute).min()}")
 
 
     # def mesh_step(self, batch, batch_idx):

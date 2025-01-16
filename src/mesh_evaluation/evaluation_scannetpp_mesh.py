@@ -1,8 +1,7 @@
 from PIL import Image
-import glob
 from pathlib import Path
 
-from src.dataset.camera_dataset_scannetpp import CameraDatasetScannetPP
+from src.dataset.camera_datasets.camera_dataset_scannetpp import CameraDatasetScannetPP
 
 
 def get_scannetpp_gt(

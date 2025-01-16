@@ -1,0 +1,16 @@
+sdf_regularization:
+  near_surface_weight: 50.0
+  far_surface_weight_multiplier: 2.0
+  # sparse_weight: 5.0
+  # eikonal_weight: 0.1
+  # near_surface_weight: 2.0
+  # far_surface_weight_multiplier: 2.0
+  sparse_weight: 0.5
+  eikonal_weight: 0.01
+  apply_after_step: 0
+  warmup_steps: -1
+  has_weight_schedule: false
+  truncation_threshold: 0.02
+  tau: 10.0
+  n_rays: 2048
+  n_samples_per_ray: 128

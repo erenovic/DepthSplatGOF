@@ -2,50 +2,23 @@ from dataclasses import dataclass
 from typing import Literal, Optional
 from pathlib import Path
 import torch
-from torch.utils.data import IterableDataset
 import torchvision.transforms as tf
 from jaxtyping import Float, UInt8
 from torch import Tensor
-from PIL import Image
-from io import BytesIO
 import json
-import numpy as np
-import cv2 as cv
 
-from .dataset import DatasetCfgCommon
-from .types import Stage
-from .view_sampler import ViewSampler
-from ..geometry.projection import get_fov
+from ..dataset import DatasetCfgCommon
+from ..dataset_re10k import DatasetRE10k
+from ..types import Stage
+from ..view_sampler import ViewSampler
+from src.geometry.projection import get_fov
+from src.dataset.view_sampler.adaptive_sampling import sample_views
 from src.logging import cyan
 from .camera_dataset import CameraDataset
 
 
-def load_K_Rt_from_P(filename, P=None):
-    if P is None:
-        lines = open(filename).read().splitlines()
-        if len(lines) == 4:
-            lines = lines[1:]
-        lines = [[x[0], x[1], x[2], x[3]] for x in (x.split(" ") for x in lines)]
-        P = np.asarray(lines).astype(np.float32).squeeze()
-
-    out = cv.decomposeProjectionMatrix(P)
-    K = out[0]
-    R = out[1]
-    t = out[2]
-
-    K = K / K[2, 2]
-    intrinsics = np.eye(4)
-    intrinsics[:3, :3] = K
-
-    pose = np.eye(4, dtype=np.float32)
-    pose[:3, :3] = R.transpose()  # ? why need transpose here
-    pose[:3, 3] = (t[:3] / t[3])[:, 0]
-
-    return intrinsics, pose  # ! return cam2world matrix here
-
-
 @dataclass
-class CameraDatasetDTUTestCfg(DatasetCfgCommon):
+class CameraDatasetDTUCfg(DatasetCfgCommon):
     name: Literal["camera_dtu"]
     roots: list[Path]
     baseline_epsilon: float
@@ -67,8 +40,8 @@ class CameraDatasetDTUTestCfg(DatasetCfgCommon):
     is_finetuning: bool = False
 
 
-class CameraDatasetDTUTest(CameraDataset):
-    cfg: CameraDatasetDTUTestCfg
+class CameraDatasetDTU(CameraDataset):
+    cfg: CameraDatasetDTUCfg
 
     chunks: list[Path]
     near: float = 0.1
@@ -76,7 +49,7 @@ class CameraDatasetDTUTest(CameraDataset):
 
     def __init__(
         self,
-        cfg: CameraDatasetDTUTestCfg,
+        cfg: CameraDatasetDTUCfg,
         stage: Stage,
         view_sampler: ViewSampler
     ) -> None:
@@ -84,8 +57,7 @@ class CameraDatasetDTUTest(CameraDataset):
         self.cfg = cfg
         self.stage = stage
         self.view_sampler = view_sampler
-
-        self.root = Path("./datasets/DTU_TEST/set0")
+        self.to_tensor = tf.ToTensor()
 
         assert stage == "test", "Currently only testing is supported for mesh datasets"
 
@@ -97,7 +69,13 @@ class CameraDatasetDTUTest(CameraDataset):
             self.far = cfg.far
 
         # Collect chunks.
-        self.scenes = [scene_path for scene_path in self.root.iterdir() if scene_path.is_dir()]
+        self.chunks = []
+        for root in cfg.roots:
+            root = root / self.data_stage
+            root_chunks = sorted(
+                [path for path in root.iterdir() if path.suffix == ".torch"]
+            )
+            self.chunks.extend(root_chunks)
 
         if len(cfg.scene_ids) == 0:
             self.scene_ids = list(self.view_sampler.index.keys())
@@ -114,99 +92,87 @@ class CameraDatasetDTUTest(CameraDataset):
                 for chunk_index, chunk in enumerate(self.chunks)
                 if chunk_index % worker_info.num_workers == worker_info.id
             ]
-
+    
         for scene_id_w_test_num in self.scene_ids:
             scene_id = "_".join(scene_id_w_test_num.split("_")[:-1])
             test_num = scene_id_w_test_num.split("_")[-1]
             
-            for scene_path in self.scenes:
-                if scene_path.name in scene_id:
-                    break
+            chunk_path = self.index[scene_id]
+            # Load the chunk.
+            chunk = torch.load(chunk_path)
 
-            image_paths = sorted((scene_path / "image").glob("*.png"))
-            images = self.convert_images(image_paths)
-            extrinsics, intrinsics = self.convert_poses(scene_path, tuple(images.shape))
 
-            context_indices, target_indices = self.view_sampler.sample(
-                scene_id_w_test_num,
-                extrinsics,
-                intrinsics,
-            )
-            context_indices = context_indices.tolist()
-            target_indices = target_indices.tolist()
+            for sample in chunk:
+                scene = sample["key"]
 
-            task_indices = [0, 1, 2]
-            
-            print(cyan(f"Context indices: {context_indices}"))
-            print(cyan(f"Target indices: {target_indices}"))
-            print(cyan(f"Task indices: {task_indices}"))
+                if scene != scene_id:
+                    continue
 
-            # # Scale the intrinsics early to account for image scaling
-            # *_, h_in, w_in = images.shape
-            # h_out, w_out = self.cfg.image_shape
-            # scale_factor = max(h_out / h_in, w_out / w_in)
-            # intrinsics[:, :1] *= scale_factor
-            # intrinsics[:, 1:2] *= scale_factor
+                extrinsics, intrinsics = self.convert_poses(sample["cameras"])
 
-            yield self.cam_iterator(
-                intrinsics,
-                extrinsics,
-                context_indices,
-                target_indices,
-                task_indices,
-                image_paths,
-                self.near,
-                self.far,
-                tuple(self.cfg.image_shape),
-                scene_id,
-                test_num,
-            )
+                assert len(extrinsics) !=0, f"`scene_id`: {scene} is invalid! Choose a valid Re10K scene ID."
 
-    @classmethod
-    def convert_poses(
-        cls, 
-        scene_dir: Path, 
-        img_shape: tuple[int, int, int, int]
-    ) -> tuple[Float[Tensor, "batch 4 4"], Float[Tensor, "batch 3 3"]]:
-        num_imgs, c, h, w = img_shape
-        cam_file = scene_dir / "cameras.npz"
+                while True:
+                    try:
+                        context_indices, target_indices = self.view_sampler.sample(
+                            scene_id_w_test_num,
+                            extrinsics,
+                            intrinsics,
+                        )
+                        context_indices = context_indices.tolist()
+                        target_indices = target_indices.tolist()
 
-        # Load the cameras.
-        camera_dict = np.load(cam_file, allow_pickle=True)
-        world_mats_np = [
-            camera_dict['world_mat_%d' % idx].astype(np.float32) 
-            for idx in range(num_imgs)
-        ]
+                        # Check if context or target extrinsics have any infinite value
+                        # Some samples have missing data, we skip those
+                        if torch.isinf(extrinsics[context_indices]).any():
+                            continue
+                        if torch.isinf(extrinsics[target_indices]).any():
+                            continue
+                        if torch.isnan(extrinsics[context_indices]).any():
+                            continue
+                        if torch.isnan(extrinsics[target_indices]).any():
+                            continue
 
-        intrinsics = []
-        poses = []
+                        if self.cfg.is_finetuning:
+                            # If we are finetuning, pick all cameras
+                            task_indices = torch.arange(len(extrinsics)).tolist()
+                        else: 
+                            # Apply adaptive choice for cameras
+                            task_indices = sample_views(extrinsics, context_indices)
 
-        for idx in range(num_imgs):
-            P = world_mats_np[idx]
-            P = P[:3, :4]
-            intr, c2w = load_K_Rt_from_P(None, P)
+                        print(cyan(f"Context indices: {context_indices}"))
+                        print(cyan(f"Target indices: {target_indices}"))
+                        print(cyan(f"Task indices: {task_indices}"))
 
-            intr[:1] /= w
-            intr[1:2] /= h
+                        break
 
-            c2w[:3, 3] /= 200.0
+                    except ValueError:
+                        # Skip because the example doesn't have enough frames.
+                        continue
 
-            intrinsics.append(torch.from_numpy(intr[:3, :3]))
-            poses.append(torch.from_numpy(c2w))
-
-        intrinsics = torch.stack(intrinsics)
-        poses = torch.stack(poses)
-
-        return (
-            poses.type(torch.float32), 
-            intrinsics.type(torch.float32)
-        )
+                yield self.cam_iterator(
+                    intrinsics,
+                    extrinsics,
+                    context_indices,
+                    target_indices,
+                    task_indices,
+                    sample["images"],
+                    self.near,
+                    self.far,
+                    tuple(self.cfg.image_shape),
+                    scene_id,
+                    test_num,
+                )
 
     @classmethod
-    def convert_images(cls, image_paths: list[Path]) -> Float[Tensor, "batch 3 height width"]:
-        images = [Image.open(image_path) for image_path in image_paths]
-        tensor_images = torch.stack([cls.to_tensor(image) for image in images])
-        return tensor_images
+    def convert_poses(cls, poses) -> tuple[Float[Tensor, "batch 4 4"], Float[Tensor, "batch 3 3"]]:
+        return DatasetRE10k.convert_poses(poses)
+
+    @classmethod
+    def convert_images(
+        cls, images: list[UInt8[Tensor, "..."]],
+    ) -> Float[Tensor, "batch 3 height width"]:
+        return DatasetRE10k.convert_images(images)
 
     @property
     def data_stage(self) -> Stage:
@@ -244,7 +210,7 @@ class CameraDatasetDTUTest(CameraDataset):
         return vertices * 200.0
     
     @classmethod
-    def rescale_extrinsics(cls, extrinsics, intrinsics):
+    def rescale_camera_params(cls, extrinsics, intrinsics):
         """
         The conversion of data from MVS dataset scales the extrinsics matrix last column
         (camera position) by (1. / 200). This function rescales the extrinsics to the original scale.

@@ -1,5 +1,5 @@
 depth_distortion:
-  weight: 20.0
-  apply_after_step: 0
+  weight: 100.0
+  apply_after_step: 50000
   warmup_steps: -1
   has_weight_schedule: false

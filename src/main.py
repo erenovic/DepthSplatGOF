@@ -55,6 +55,8 @@ def train(cfg_dict: DictConfig):
                 eval_path = "assets/dl3dv_start_0_distance_50_ctx_6v_tgt_8v.json"
             else:
                 raise ValueError("unsupported number of views for dl3dv")
+        elif "dtu" in dataset_dir:
+            eval_path = "assets/evaluation_index_dtu.json"
         else:
             raise Exception("Fail to load eval index path")
         eval_cfg_dict["dataset"]["view_sampler"] = {
@@ -124,6 +126,7 @@ def train(cfg_dict: DictConfig):
     if cfg.checkpointing.resume:
         if not os.path.exists(output_dir / 'checkpoints'):
             checkpoint_path = None
+            print(f'No checkpoint found in {output_dir / "checkpoints"}')
         else:
             checkpoint_path = find_latest_ckpt(output_dir / 'checkpoints')
             print(f'resume from {checkpoint_path}')
@@ -143,10 +146,11 @@ def train(cfg_dict: DictConfig):
                 True if cfg.optimizer.disable_depth_predictor_optimization else False
             )
         ) if torch.cuda.device_count() > 1 else "auto",
+        # strategy='ddp_find_unused_parameters_true',
         callbacks=callbacks,
         check_val_every_n_epoch=cfg.trainer.check_val_every_n_epoch,
         val_check_interval=cfg.trainer.val_check_interval,
-        enable_progress_bar=(cfg.mode == "test"),
+        enable_progress_bar=(cfg.mode in ["test", "mesh_gof", "mesh_tsdf", "mesh_sdf"]),
         gradient_clip_val=cfg.trainer.gradient_clip_val,
         max_steps=cfg.trainer.max_steps,
         num_sanity_val_steps=cfg.trainer.num_sanity_val_steps,
@@ -169,6 +173,7 @@ def train(cfg_dict: DictConfig):
         eval_data_cfg=(
             None if eval_cfg is None else eval_cfg.dataset
         ),
+        mode=cfg.mode,
     )
     data_module = DataModule(
         cfg.dataset,
@@ -180,7 +185,7 @@ def train(cfg_dict: DictConfig):
     if cfg.mode == "train":
         print("train:", len(data_module.train_dataloader()))
         print("val:", len(data_module.val_dataloader()))
-        print("test:", len(data_module.test_dataloader()))
+        print("test:", len(data_module.test_dataloader(eval_cfg.dataset)))
 
     strict_load = not cfg.checkpointing.no_strict_load
 
@@ -199,6 +204,14 @@ def train(cfg_dict: DictConfig):
                 )
             )
 
+            strict_load = False
+            model_wrapper.encoder.feature_extractor.load_state_dict(pretrained_model, strict=strict_load)
+            print(
+                cyan(
+                    f"Loaded pretrained feature extractor: {cfg.checkpointing.pretrained_depth}"
+                )
+            )
+
         # load pretrained mvdepth
         if cfg.checkpointing.pretrained_mvdepth is not None:
             pretrained_model = torch.load(cfg.checkpointing.pretrained_mvdepth, map_location='cpu')['model']
@@ -207,6 +220,14 @@ def train(cfg_dict: DictConfig):
             print(
                 cyan(
                     f"Loaded pretrained mvdepth: {cfg.checkpointing.pretrained_mvdepth}"
+                )
+            )
+
+            strict_load = False
+            model_wrapper.encoder.feature_extractor.load_state_dict(pretrained_model, strict=strict_load)
+            print(
+                cyan(
+                    f"Loaded pretrained feature extractor: {cfg.checkpointing.pretrained_depth}"
                 )
             )
 
@@ -232,6 +253,14 @@ def train(cfg_dict: DictConfig):
             print(
                 cyan(
                     f"Loaded pretrained depth: {cfg.checkpointing.pretrained_depth}"
+                )
+            )
+
+            strict_load = False
+            model_wrapper.encoder.feature_extractor.load_state_dict(pretrained_model, strict=strict_load)
+            print(
+                cyan(
+                    f"Loaded pretrained feature extractor: {cfg.checkpointing.pretrained_depth}"
                 )
             )
 
@@ -261,12 +290,19 @@ def train(cfg_dict: DictConfig):
                     f"Loaded pretrained depth: {cfg.checkpointing.pretrained_depth}"
                 )
             )
-            
-        trainer.test(
-            model_wrapper,
-            datamodule=data_module,
-            ckpt_path=checkpoint_path,
-        )
+        
+        if cfg.mode == "test":
+            trainer.test(
+                model_wrapper,
+                datamodule=data_module,
+                ckpt_path=checkpoint_path,
+            )
+        elif "mesh" in cfg.mode:
+            trainer.predict(
+                model_wrapper,
+                datamodule=data_module,
+                ckpt_path=checkpoint_path,
+            )
 
 
 if __name__ == "__main__":

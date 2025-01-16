@@ -26,7 +26,7 @@ feature_volume:
   num_minimum_visible_views: 1
   pos_enc_num_freqs: 6
   sdf_network_bias: 0.5
-  transformation_scale: 100.0
+  transformation_scale: 10.0
   sparse_regnet_d_out: 32
   sdf_network_d_hidden: 64
   sdf_network_n_layers: 4
